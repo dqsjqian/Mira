@@ -6,6 +6,8 @@ records; they are not additional definitions of the current build version.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-30
+
 ### Changed
 
 - The dependency build follows the same ForgeDeps layout as Aria:
