@@ -159,13 +159,11 @@ std::vector<std::byte> generate_ocsp(X509* subject, X509* issuer, X509* signer, 
     require(OCSP_basic_sign(basic.get(), signer, key, EVP_sha256(), nullptr,
         produced_offset == 0 ? 0UL : OCSP_NOTIME) == 1);
     if (corrupt_signature) {
-        auto* signature = const_cast<ASN1_OCTET_STRING*>(OCSP_resp_get0_signature(basic.get()));
-        require(signature && ASN1_STRING_length(signature) > 0);
-        const auto size = ASN1_STRING_length(signature);
-        const auto* data = ASN1_STRING_get0_data(signature);
-        std::vector<unsigned char> corrupt(data, data + size);
-        corrupt[0] ^= 1;
-        require(ASN1_STRING_set(signature, corrupt.data(), size) == 1);
+        auto* signature = const_cast<ASN1_BIT_STRING*>(OCSP_resp_get0_signature(basic.get()));
+        require(signature != nullptr && ASN1_STRING_get0_data(signature) != nullptr);
+        constexpr int lowest_bit_of_first_byte = 7;
+        const int bit = ASN1_BIT_STRING_get_bit(signature, lowest_bit_of_first_byte);
+        require(ASN1_BIT_STRING_set_bit(signature, lowest_bit_of_first_byte, bit == 0 ? 1 : 0) == 1);
     }
     std::unique_ptr<OCSP_RESPONSE, decltype(&OCSP_RESPONSE_free)> response{
         OCSP_response_create(OCSP_RESPONSE_STATUS_SUCCESSFUL, basic.get()), OCSP_RESPONSE_free};

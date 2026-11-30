@@ -32,6 +32,28 @@ bool valid_path(std::string_view path) noexcept {
     return !path.empty() && path.find('\0') == std::string_view::npos;
 }
 
+// OpenSSL 4.1 deprecates X509_check_host() in favour of a full
+// X509_verify_cert() chain verification. Configuration only needs the
+// certificate-name match for our own identity, not chain trust, so keep the
+// exact check and confine the deprecation suppression to this call.
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma warning(push)
+    #pragma warning(disable : 4996)
+#elif defined(__GNUC__)
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+bool certificate_matches_host(X509* certificate, const std::string& hostname) noexcept {
+    return X509_check_host(certificate, hostname.c_str(), hostname.size(),
+                           X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS | X509_CHECK_FLAG_NEVER_CHECK_SUBJECT,
+                           nullptr) == 1;
+}
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma warning(pop)
+#elif defined(__GNUC__)
+    #pragma GCC diagnostic pop
+#endif
+
 char ascii_lower(char value) noexcept {
     return value >= 'A' && value <= 'Z' ? static_cast<char>(value + ('a' - 'A')) : value;
 }
@@ -530,9 +552,7 @@ Result<std::shared_ptr<const ContextSnapshot>> make_server_snapshot(Context::Ser
         auto named = make_server_handle(config, identity.cert_file, identity.key_file, *wire, identity.ocsp_response);
         if (!named) return fail(named.error());
         ERR_clear_error();
-        if (X509_check_host(SSL_CTX_get0_certificate(named->get()), hostname.c_str(), hostname.size(),
-                            X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS | X509_CHECK_FLAG_NEVER_CHECK_SUBJECT,
-                            nullptr) != 1)
+        if (!certificate_matches_host(SSL_CTX_get0_certificate(named->get()), hostname))
             return fail(make_error_code(Errc::configuration_error));
         snapshot->identities.push_back({std::move(hostname), std::move(*named)});
     }
