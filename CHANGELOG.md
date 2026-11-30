@@ -29,6 +29,14 @@ records; they are not additional definitions of the current build version.
   remains supported. On Windows, `OpenSSL::Crypto` also links `bcrypt`, which
   OpenSSL 4.1's static libcrypto needs and MinGW does not add on its own.
 
+### Fixed
+
+- `run_autobahn.py` pins the official tool's PyPy GC nursery to 4 MB
+  (`PYPY_GC_NURSERY`, still overridable) and records it in `summary.json`.
+  PyPy sizes the nursery from the reported CPU cache: Intel Xeon 6 runners
+  report 480 MB and got a 240 MB nursery, so the tool grew to about 15 GB and
+  was OOM-killed (exit 137) with every case missing. Mira was not at fault.
+
 ## [1.3.0] - 2026-11-25
 
 ### Fixed

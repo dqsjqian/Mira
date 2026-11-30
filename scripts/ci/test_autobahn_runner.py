@@ -143,7 +143,9 @@ class MainTests(TemporaryFiles):
             yield child, lines
 
         stdout = io.StringIO()
+        # main() defaults PYPY_GC_NURSERY; keep that out of the test process environment.
         with mock.patch.object(sys, "argv", arguments), mock.patch.object(runner, "Runtime", return_value=runtime), \
+                mock.patch.dict(runner.os.environ), \
                 mock.patch.object(runner.subprocess, "run", side_effect=write_catalog), \
                 mock.patch.object(runner, "process", side_effect=fake_process), \
                 mock.patch.object(runner, "wait_port"), mock.patch.object(runner, "unused_port", return_value=12346), \
@@ -296,6 +298,32 @@ class MainTests(TemporaryFiles):
         self.assertEqual(result["executed_count"], 0)
         self.assertIn("Autobahn run failed", result["errors"][0])
         self.assertTrue(any("Cannot write Autobahn summary" in error for error in result["errors"]))
+
+
+    def test_pypy_nursery_is_pinned_unless_overridden(self):
+        for override, expected in ((None, runner.PYPY_GC_NURSERY), ("0", "0")):
+            with self.subTest(override=override), mock.patch.dict(runner.os.environ):
+                runner.os.environ.pop("PYPY_GC_NURSERY", None)
+                if override is not None:
+                    runner.os.environ["PYPY_GC_NURSERY"] = override
+                code, summary, printed = self.run_fixture()
+                self.assertEqual(code, 0)
+                self.assertEqual(summary["runtime"]["pypy_gc_nursery"], expected)
+
+
+class RuntimeTests(TemporaryFiles):
+    def test_docker_command_forwards_pypy_nursery(self):
+        # Without it, Intel Xeon 6 runners give the official PyPy tool a 240 MB nursery and it is OOM-killed.
+        args = mock.Mock(image=runner.IMAGE, wstest_python=None, runtime="docker")
+        with mock.patch.object(runner.shutil, "which", return_value="docker"), \
+                mock.patch.object(runner.platform, "system", return_value="Linux"), \
+                mock.patch.object(runner.subprocess, "run"):
+            runtime = runner.Runtime(args, self.directory)
+        command = runtime.command(["--catalog", runtime.path(self.directory / "catalog.json")])
+        option = command.index("-e")
+        self.assertEqual(command[option + 1], "PYPY_GC_NURSERY")
+        self.assertLess(option, command.index(runner.IMAGE))
+        self.assertEqual(command[-2:], ["--catalog", "/work/catalog.json"])
 
 
 class ProcessTests(TemporaryFiles):

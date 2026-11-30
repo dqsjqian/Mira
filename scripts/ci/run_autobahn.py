@@ -6,6 +6,7 @@ import collections
 import contextlib
 import fnmatch
 import json
+import os
 from pathlib import Path
 import platform
 import queue
@@ -19,6 +20,12 @@ import uuid
 
 IMAGE = "crossbario/autobahn-testsuite:25.10.1@sha256:519915fb568b04c9383f70a1c405ae3ff44ab9e35835b085239c258b6fac3074"
 EXCLUDED = ["12.*", "13.*"]
+# PyPy derives its GC nursery from the /proc/cpuinfo "cache size". Most hosted
+# runners end up with 4 MB, but Intel Xeon 6 runners report a 480 MB cache and
+# get 240 MB; the official tool then grows to about 15 GB and is OOM-killed
+# (exit 137), discarding every verdict. Pin the common 4 MB so the run does not
+# depend on the runner's CPU. An explicit PYPY_GC_NURSERY wins; CPython ignores it.
+PYPY_GC_NURSERY = "4194304"
 ACCEPTED = {"OK", "NON-STRICT", "INFORMATIONAL"}
 # Upstream listenWS does not set an interface; the URL host does not restrict binding.
 # Restrict only the listener, leaving official cases, selection and verdicts unchanged.
@@ -164,7 +171,7 @@ class Runtime:
             name = "mira-autobahn-" + uuid.uuid4().hex[:12]
             self.containers.append(name)
             base = ["docker", "run", "--rm", "--name", name, "--network", "host",
-                    "-v", str(self.directory) + ":/work", self.image] + base
+                    "-e", "PYPY_GC_NURSERY", "-v", str(self.directory) + ":/work", self.image] + base
         return base + arguments
 
     def close(self):
@@ -217,6 +224,8 @@ def main():
     parser.add_argument("--fail-non-strict", action="store_true",
                         help="fail on NON-STRICT behavior while retaining INFORMATIONAL cases")
     args = parser.parse_args()
+    # Inherited by a native interpreter and forwarded into the container.
+    os.environ.setdefault("PYPY_GC_NURSERY", PYPY_GC_NURSERY)
     excluded_patterns = [] if args.compression else EXCLUDED.copy()
     if not 1 <= args.timeout <= 86400 or not 1 <= args.case_timeout <= 3600:
         parser.error("timeout must be in 1..86400 and case-timeout must be in 1..3600")
@@ -242,7 +251,8 @@ def main():
             raise RuntimeError("Mira Autobahn harness executables not found; build both targets first")
         runtime = Runtime(args, run_dir)
         summary["runtime"] = {"kind": "docker" if runtime.docker else "native",
-                              "image": runtime.image if runtime.docker else None}
+                              "image": runtime.image if runtime.docker else None,
+                              "pypy_gc_nursery": os.environ["PYPY_GC_NURSERY"]}
         catalog_path = run_dir / "catalog.json"
         with (run_dir / "catalog.log").open("w", encoding="utf-8") as log:
             subprocess.run(runtime.command(["--catalog", runtime.path(catalog_path)]),
