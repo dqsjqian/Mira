@@ -1,4 +1,5 @@
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS SSL Crypto)
+mira_openssl_system_libraries()
 
 add_library(mira_tls
     src/context.cpp

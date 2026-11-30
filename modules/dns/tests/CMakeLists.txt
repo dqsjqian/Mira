@@ -26,6 +26,7 @@ set_tests_properties(dns.fallback PROPERTIES TIMEOUT 60)
 
 if(TARGET mira_dnssec)
     find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+    mira_openssl_system_libraries()
     add_executable(mira_dnssec_tests test_dnssec.cpp)
     target_link_libraries(mira_dnssec_tests PRIVATE Mira::dnssec Mira::crypto OpenSSL::Crypto Mira::warnings)
     target_include_directories(mira_dnssec_tests PRIVATE ${PROJECT_SOURCE_DIR}/modules/core/tests)

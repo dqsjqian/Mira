@@ -38,6 +38,7 @@ option(MIRA_ENABLE_HTTP2 "Build the optional nghttp2 HTTP/2 module" OFF)
 option(MIRA_ENABLE_HTTP3 "Build the optional QUIC and HTTP/3 modules" OFF)
 
 include(cmake/miraSharedDependencies.cmake)
+include(cmake/mira-openssl.cmake)
 
 # Off by default when embedded: a project that pulls Mira in via
 # add_subdirectory() has not asked to install our headers alongside its own.
@@ -437,6 +438,7 @@ if(MIRA_INSTALL)
     install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/MiraConfig.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/MiraConfigVersion.cmake
+        cmake/mira-openssl.cmake
         DESTINATION ${MIRA_CMAKE_DESTINATION}
     )
 endif()

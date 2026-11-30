@@ -1,5 +1,7 @@
 include(CMakeFindDependencyMacro)
 find_dependency(OpenSSL 3.5 COMPONENTS SSL Crypto)
+include("${CMAKE_CURRENT_LIST_DIR}/mira-openssl.cmake")
+mira_openssl_system_libraries()
 find_path(MIRA_NGTCP2_INCLUDE_DIR ngtcp2/ngtcp2_crypto_ossl.h REQUIRED)
 find_library(MIRA_NGTCP2_LIBRARY NAMES ngtcp2 ngtcp2_static NAMES_PER_DIR REQUIRED)
 find_library(MIRA_NGTCP2_OSSL_LIBRARY NAMES ngtcp2_crypto_ossl ngtcp2_crypto_ossl_static NAMES_PER_DIR REQUIRED)

@@ -1,4 +1,5 @@
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+mira_openssl_system_libraries()
 add_library(mira_crypto src/crypto.cpp)
 add_library(Mira::crypto ALIAS mira_crypto)
 target_include_directories(mira_crypto PUBLIC

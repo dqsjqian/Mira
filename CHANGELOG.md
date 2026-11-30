@@ -26,7 +26,8 @@ records; they are not additional definitions of the current build version.
   tunnel fix). Build tooling: ForgeDeps 0.4.13, ForgeRecipes 0.1.10.
 - The TLS module and its tests build without deprecation warnings against
   OpenSSL 4.1, so `MIRA_WARNINGS_AS_ERRORS` builds keep working; OpenSSL 3.x
-  remains supported.
+  remains supported. On Windows, `OpenSSL::Crypto` also links `bcrypt`, which
+  OpenSSL 4.1's static libcrypto needs and MinGW does not add on its own.
 
 ## [1.3.0] - 2026-11-25
 

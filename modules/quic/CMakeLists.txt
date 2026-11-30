@@ -2,6 +2,7 @@
 # THIRD_PARTY_NOTICES.md covers the selected libraries and embedded licenses.
 # The ossl QUIC TLS adapter is still marked experimental upstream; dependencies are not downloaded automatically.
 find_package(OpenSSL 3.5 REQUIRED COMPONENTS SSL Crypto)
+mira_openssl_system_libraries()
 find_path(MIRA_NGTCP2_INCLUDE_DIR ngtcp2/ngtcp2_crypto_ossl.h REQUIRED)
 find_library(MIRA_NGTCP2_LIBRARY NAMES ngtcp2 ngtcp2_static NAMES_PER_DIR REQUIRED)
 find_library(MIRA_NGTCP2_OSSL_LIBRARY NAMES ngtcp2_crypto_ossl ngtcp2_crypto_ossl_static NAMES_PER_DIR REQUIRED)

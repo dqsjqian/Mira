@@ -71,6 +71,8 @@ macro(_mira_find_openssl minimum ssl_required)
     else()
         find_package(OpenSSL ${minimum} QUIET COMPONENTS Crypto)
     endif()
+    include("${CMAKE_CURRENT_LIST_DIR}/mira-openssl.cmake")
+    mira_openssl_system_libraries()
 endmacro()
 
 # Probe quietly first so missing OPTIONAL_COMPONENTS dependencies do not fail the package.
