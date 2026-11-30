@@ -16,7 +16,8 @@ import sys
 from forgedeps import deps_build as deps
 from forgedeps.deps_build import extract, run, sha256
 from forgedeps.environments import build_environment, write_environment
-from protocol_config import make_config
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dependency_config import make_config  # noqa: E402
 from forgerecipes.protocol_support import install_compile_pdbs, install_dependency_licenses
 
 REPO = Path(__file__).resolve().parents[2]
@@ -84,7 +85,7 @@ def main():
     work = output_path(args.path)
     receipt = output_path(args.environment or work / 'environment.json')
     with cmake_environment(args):
-        result = build_environment(REPO / 'scripts/protocol-dependencies.json', config=make_config(),
+        result = build_environment(REPO / 'dependencies.json', config=make_config(),
             home=args.home, only=args.only, offline=args.offline, configuration=args.config,
             toolchain=toolchain, jobs=args.jobs)
     with result.lease():

@@ -186,8 +186,8 @@ policy is disabled to make a test pass.
 
 Windows native IOCP, explicit Unix-domain/ancillary rejection and link-local
 zone dialing evidence from 2026-10-26 is recorded in ARCHITECTURE.md. P2-9 CONNECT
-204 uses the maintained nghttp2 1.70.0-mira.1 / nghttp3 1.18.0-mira.1 forks.
+204 uses the maintained nghttp2 1.71.0-mira.1 / nghttp3 1.19.0-mira.1 forks.
 Their capability macros enable 204 without status rewriting; upstream libraries
 without that capability retain explicit `not_supported`. See
-[protocol dependency maintenance](PROTOCOL-DEPENDENCIES.md).
+[dependency maintenance](dependencies.md).
 P2-2 io_uring remains the Linux-specific deferred work described above.

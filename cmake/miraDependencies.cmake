@@ -1,0 +1,42 @@
+# Mira policy and options; ForgeDeps owns dependency resolution.
+include_guard(GLOBAL)
+
+foreach(_mira_dep OPENSSL ZLIB NGHTTP2 NGHTTP3 NGTCP2)
+    set(MIRA_DEP_${_mira_dep}_VERSION "" CACHE STRING "Explicit ${_mira_dep} version (empty: use dependencies.json)")
+endforeach()
+unset(_mira_dep)
+option(MIRA_DEPENDENCIES_OFFLINE "Require locked dependency metadata and cached downloads" OFF)
+set(MIRA_DEPENDENCIES_FILE "" CACHE FILEPATH "Consumer dependencies.json (empty: Mira's file)")
+set(FORGEDEPS_CMAKE_DIR "" CACHE PATH "ForgeDeps CMake directory (empty: discover with Python)")
+set(FORGEDEPS_PYTHON_EXECUTABLE "$ENV{FORGEDEPS_PYTHON_EXECUTABLE}" CACHE FILEPATH "Python with the pinned forgedeps package")
+
+# Load lazily: a core-only build has no managed dependencies.
+macro(_mira_load_deps)
+    if(FORGEDEPS_PYTHON_EXECUTABLE)
+        set(ForgeDeps_PYTHON_EXECUTABLE "${FORGEDEPS_PYTHON_EXECUTABLE}")
+    endif()
+    if(NOT COMMAND forgedeps_environment)
+        set(_mira_bridge "${FORGEDEPS_CMAKE_DIR}")
+        if(NOT _mira_bridge)
+            if(NOT ForgeDeps_PYTHON_EXECUTABLE)
+                find_package(Python3 3.14 QUIET COMPONENTS Interpreter)
+                if(NOT Python3_Interpreter_FOUND)
+                    message(FATAL_ERROR "Mira dependencies require Python 3.14+ and forgedeps; install requirements-build.txt")
+                endif()
+                set(ForgeDeps_PYTHON_EXECUTABLE "${Python3_EXECUTABLE}")
+                set(FORGEDEPS_PYTHON_EXECUTABLE "${Python3_EXECUTABLE}" CACHE FILEPATH
+                    "Python with the pinned forgedeps package" FORCE)
+            endif()
+            execute_process(COMMAND "${ForgeDeps_PYTHON_EXECUTABLE}" -m forgedeps cmake-dir
+                RESULT_VARIABLE _mira_result OUTPUT_VARIABLE _mira_bridge ERROR_VARIABLE _mira_error
+                OUTPUT_STRIP_TRAILING_WHITESPACE)
+            if(NOT _mira_result EQUAL 0)
+                message(FATAL_ERROR "Cannot load ForgeDeps; install requirements-build.txt with ${ForgeDeps_PYTHON_EXECUTABLE}:\n${_mira_error}")
+            endif()
+        endif()
+        if(NOT EXISTS "${_mira_bridge}/ForgeDeps.cmake")
+            message(FATAL_ERROR "ForgeDeps CMake bridge not found: ${_mira_bridge}/ForgeDeps.cmake")
+        endif()
+        include("${_mira_bridge}/ForgeDeps.cmake")
+    endif()
+endmacro()

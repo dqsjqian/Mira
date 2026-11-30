@@ -101,7 +101,7 @@ jobs:
         if: matrix.llvm
         run: .github/scripts/install-llvm.sh
       - name: Configure
-        run: cmake -S . -B build ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Debug -DMIRA_DEPENDENCY_CONFIGURATION=Debug' || '-DCMAKE_BUILD_TYPE=Debug' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+        run: cmake -S . -B build ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Debug -DMIRA_DEPENDENCIES_CONFIGURATION=Debug' || '-DCMAKE_BUILD_TYPE=Debug' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
       - name: Build
         run: cmake --build build --parallel --config Debug
       - name: Test
@@ -187,7 +187,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "C:/Program Files/OpenSSL-Win64/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Configure TLS
-        run: python scripts/ci/dependency_session.py -- cmake -S . -B build/tls ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Debug -DMIRA_DEPENDENCY_CONFIGURATION=Debug' || '-DCMAKE_BUILD_TYPE=Debug' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }} -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON ${{ runner.os == 'Windows' && '-DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON' || '' }}
+        run: python scripts/ci/dependency_session.py -- cmake -S . -B build/tls ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Debug -DMIRA_DEPENDENCIES_CONFIGURATION=Debug' || '-DCMAKE_BUILD_TYPE=Debug' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }} -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON ${{ runner.os == 'Windows' && '-DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON' || '' }}
       - name: Build TLS
         run: python scripts/ci/dependency_session.py -- cmake --build build/tls --parallel --config Debug
       - name: Build the independent HTTP3 curl artifact on Windows

@@ -1,5 +1,5 @@
 # Protocol library versions, revisions and hashes are pinned in
-# scripts/protocol-dependencies.json; see docs/PROTOCOL-DEPENDENCIES.md.
+# dependencies.json; see docs/dependencies.md.
 # No dependency downloads occur during CMake configuration.
 find_path(MIRA_NGHTTP3_INCLUDE_DIR nghttp3/nghttp3.h REQUIRED)
 find_library(MIRA_NGHTTP3_LIBRARY NAMES nghttp3 nghttp3_static NAMES_PER_DIR REQUIRED)

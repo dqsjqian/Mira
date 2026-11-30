@@ -6,12 +6,15 @@ Usage:
     python scripts/build.py debug           # Debug build + tests
     python scripts/build.py --no-test       # Build only, skip tests
     python scripts/build.py clean           # Remove all build output
+    python scripts/build.py deps            # Verify/resolve dependencies.json only
 
 Parameters:
     mode            Build mode (positional, default: release):
                     - release: Release build, output to build/release
                     - debug:   Debug build, output to build/debug
                     - clean:   Delete build/, build-gcc/, build-clang/
+                    - deps:    Resolve dependencies.json into the build tree
+                               (scripts/dependencies.py update persists changes)
     --jobs N        Parallel build jobs (default: JOBS env or CPU count)
     --build-dir PATH
                     Override the build directory (default: build/<mode>).
@@ -45,7 +48,8 @@ Notes:
       permitted); TCP functionality is unaffected. This is expected
       and not a build failure.
     - Feature modules (TLS/WebSocket/HTTP2/HTTP3) need their third-party
-      dependencies available; see README.md and scripts/ci/dependencies.
+      dependencies available; ForgeDeps builds them from the versions locked
+      in dependencies.json (see docs/dependencies.md).
 """
 from __future__ import annotations
 
@@ -70,7 +74,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "mode",
         nargs="?",
-        choices=("release", "debug", "clean"),
+        choices=("release", "debug", "clean", "deps"),
         default="release",
         help="Build mode (default: release)",
     )
@@ -155,21 +159,28 @@ def main(argv=None) -> int:
         configure_cmd.append(extra)
 
     configure_cmd += ["-DFORGEDEPS_PYTHON_EXECUTABLE=" + sys.executable,
-                      "-DMIRA_DEPENDENCY_CONFIGURATION=" + build_type]
+                      "-DMIRA_DEPENDENCIES_CONFIGURATION=" + build_type,
+                      f"-DMIRA_DEPENDENCIES_OFFLINE={'ON' if args.offline else 'OFF'}"]
     if args.deps_home:
         configure_cmd.append("-DFORGEDEPS_HOME=" + str(args.deps_home.resolve()))
     if args.deps_environment:
         configure_cmd.append("-DFORGEDEPS_ENVIRONMENT=" + str(args.deps_environment.resolve()))
     commands = [configure_cmd,
                 ["cmake", "--build", str(build_dir), "--config", build_type, "--parallel", str(args.jobs)]]
-    if not args.no_test:
+    if args.mode == "deps":
+        commands = [[sys.executable, str(ROOT / "scripts/dependencies.py"), "resolve",
+                     "--file", str(ROOT / "dependencies.json"),
+                     "--output", str(ROOT / "build/deps/dependencies.json"),
+                     "--cache-dir", str(ROOT / "build/deps/resolver")]
+                    + (["--offline"] if args.offline else [])]
+    elif not args.no_test:
         commands.append(["ctest", "--test-dir", str(build_dir), "-C", build_type,
                          "--output-on-failure", "--parallel", str(args.jobs)])
     # A fresh clone needs only Python: prepare (once, shared) the pinned
     # ForgeDeps tooling plus CMake/Ninja when missing, then continue here.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import forgedeps_bootstrap
-    forgedeps_bootstrap.ensure(Path(__file__).resolve().parents[1] / "requirements-build.txt")
+    forgedeps_bootstrap.ensure(ROOT / "requirements-build.txt")
     from forgedeps.build_kit.session import run_session
     environment = dict(os.environ)
     if args.offline:
@@ -181,7 +192,7 @@ def main(argv=None) -> int:
     run_session(commands, env=environment,
                 receipts=[args.deps_environment] if args.deps_environment else (),
                 run_command=lambda command, env: run(command, env=env))
-    print(f"[build] Complete: {build_dir}")
+    print(f"[build] Complete: {ROOT / 'build/deps' if args.mode == 'deps' else build_dir}")
     return 0
 
 

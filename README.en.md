@@ -250,7 +250,7 @@ establish patch status. For example,
 [CVE-2026-35189](https://openssl-library.org/news/vulnerabilities/#CVE-2026-35189)
 can be reached through peer TLS certificates; it is fixed in 3.5.9, 3.6.5 and
 later patches on those branches, or in vendor packages with the backported fix.
-CI builds and verifies the locked OpenSSL 4.0.3 from the dependency graph.
+CI builds and verifies the locked OpenSSL 4.1.0 from the dependency graph.
 
 ## 🚀 Quick start
 
@@ -269,13 +269,13 @@ cmake --build build/debug -j
 ctest --test-dir build/debug --output-on-failure
 ```
 
-Optional modules (TLS, DNSSEC, WebSocket, HTTP/2, QUIC/HTTP/3) bring in dependencies only when enabled. [ForgeDeps](https://github.com/dqsjqian/ForgeDeps) fetches and builds OpenSSL, zlib, nghttp2, nghttp3 and ngtcp2 at the versions, source revisions and SHA256 hashes locked in `scripts/protocol-dependencies.json`; a host OpenSSL installation does not replace the locked one. `scripts/build.py` configures, builds and tests in one step:
+Optional modules (TLS, DNSSEC, WebSocket, HTTP/2, QUIC/HTTP/3) bring in dependencies only when enabled. [ForgeDeps](https://github.com/dqsjqian/ForgeDeps) fetches and builds OpenSSL, zlib, nghttp2, nghttp3 and ngtcp2 at the versions, source revisions and SHA256 hashes locked in `dependencies.json`; a host OpenSSL installation does not replace the locked one. `scripts/build.py` configures, builds and tests in one step:
 
 ```bash
 python3 scripts/build.py debug --build-dir build/tls --tls
 ```
 
-The build entry point requires Python 3.14+. On first use it prepares a tool environment with the exact `requirements-build.txt` pins in the ForgeDeps workspace (`FORGEDEPS_HOME`, the registered workspace, or the default `~/.forgedeps`), adding CMake/Ninja when they are missing; install the compiler and platform SDKs yourself. Enable other modules with `--websocket` / `--http2` / `--http3`, and DNSSEC with `--cmake-arg -DMIRA_ENABLE_DNSSEC=ON`; `--offline` uses only already verified local sources. See [protocol dependency maintenance](docs/PROTOCOL-DEPENDENCIES.md).
+The build entry point requires Python 3.14+. On first use it prepares a tool environment with the exact `requirements-build.txt` pins in the ForgeDeps workspace (`FORGEDEPS_HOME`, the registered workspace, or the default `~/.forgedeps`), adding CMake/Ninja when they are missing; install the compiler and platform SDKs yourself. Enable other modules with `--websocket` / `--http2` / `--http3`, and DNSSEC with `--cmake-arg -DMIRA_ENABLE_DNSSEC=ON`; `--offline` uses only already verified local sources. See [dependency maintenance](docs/dependencies.md).
 
 ### Minimal client / server pairs
 

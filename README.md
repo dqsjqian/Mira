@@ -243,7 +243,7 @@ CI 同时覆盖安装包消费与依赖隔离、协议模糊测试、MQTT/mosqui
 
 协议资源预算、取消与任务生命周期的修复及验证边界见[审核记录](docs/AUDIT-2026-09-30.md)。
 
-生产依赖应使用包含安全修复的 OpenSSL。TLS 模块要求 OpenSSL 3.0+，QUIC/HTTP/3 要求 3.5+；仅满足 API 最低版本不代表包含安全补丁。例如 [CVE-2026-35189](https://openssl-library.org/news/vulnerabilities/#CVE-2026-35189) 可由对端 TLS 证书触发，修复见 3.5.9、3.6.5 及这两个分支之后的补丁版本，也可使用已回移该修复的供应商包。CI 从锁定的依赖图构建并校验 OpenSSL 4.0.3。
+生产依赖应使用包含安全修复的 OpenSSL。TLS 模块要求 OpenSSL 3.0+，QUIC/HTTP/3 要求 3.5+；仅满足 API 最低版本不代表包含安全补丁。例如 [CVE-2026-35189](https://openssl-library.org/news/vulnerabilities/#CVE-2026-35189) 可由对端 TLS 证书触发，修复见 3.5.9、3.6.5 及这两个分支之后的补丁版本，也可使用已回移该修复的供应商包。CI 从锁定的依赖图构建并校验 OpenSSL 4.1.0。
 
 ## 🚀 快速开始
 
@@ -262,13 +262,13 @@ cmake --build build/debug -j
 ctest --test-dir build/debug --output-on-failure
 ```
 
-可选模块（TLS、DNSSEC、WebSocket、HTTP/2、QUIC/HTTP/3）的依赖只在启用时引入：[ForgeDeps](https://github.com/dqsjqian/ForgeDeps) 按 `scripts/protocol-dependencies.json` 锁定的版本、源码修订与 SHA256 获取并构建 OpenSSL、zlib、nghttp2、nghttp3、ngtcp2，宿主机已装的 OpenSSL 不会替换锁定版本。`scripts/build.py` 一次完成配置、编译与测试：
+可选模块（TLS、DNSSEC、WebSocket、HTTP/2、QUIC/HTTP/3）的依赖只在启用时引入：[ForgeDeps](https://github.com/dqsjqian/ForgeDeps) 按 `dependencies.json` 锁定的版本、源码修订与 SHA256 获取并构建 OpenSSL、zlib、nghttp2、nghttp3、ngtcp2，宿主机已装的 OpenSSL 不会替换锁定版本。`scripts/build.py` 一次完成配置、编译与测试：
 
 ```bash
 python3 scripts/build.py debug --build-dir build/tls --tls
 ```
 
-构建入口需要 Python 3.14+。首次运行会在 ForgeDeps 工作区（`FORGEDEPS_HOME`、已登记的工作区或默认的 `~/.forgedeps`）准备 `requirements-build.txt` 固定版本的工具环境，缺少 CMake/Ninja 时一并装入；编译器与平台 SDK 需自行安装。其他模块用 `--websocket` / `--http2` / `--http3` 开启，DNSSEC 用 `--cmake-arg -DMIRA_ENABLE_DNSSEC=ON`；`--offline` 只使用已校验的本地源码。依赖维护见[协议依赖说明](docs/PROTOCOL-DEPENDENCIES.md)。
+构建入口需要 Python 3.14+。首次运行会在 ForgeDeps 工作区（`FORGEDEPS_HOME`、已登记的工作区或默认的 `~/.forgedeps`）准备 `requirements-build.txt` 固定版本的工具环境，缺少 CMake/Ninja 时一并装入；编译器与平台 SDK 需自行安装。其他模块用 `--websocket` / `--http2` / `--http3` 开启，DNSSEC 用 `--cmake-arg -DMIRA_ENABLE_DNSSEC=ON`；`--offline` 只使用已校验的本地源码。依赖维护见[依赖说明](docs/dependencies.md)。
 
 ### 最小 client / server 示例
 

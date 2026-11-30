@@ -6,8 +6,8 @@ to change license; this conclusion depends on preserving their terms when
 redistributing their source or binaries. Mira's MIT notice does not replace
 upstream notices.
 
-This inventory was reviewed on 2026-09-30 against the CMake module dependencies
-and the pinned source archives in [build_protocol_deps.py](https://github.com/dqsjqian/Mira/blob/main/scripts/ci/build_protocol_deps.py).
+This inventory was reviewed on 2026-11-30 against the CMake module dependencies
+and the pinned source archives in [dependencies.json](https://github.com/dqsjqian/Mira/blob/main/dependencies.json).
 It is a licensing inventory, not a substitute for the license texts shipped
 with the actual packages used in a downstream product.
 
@@ -15,11 +15,11 @@ with the actual packages used in a downstream product.
 
 | Component | Used by | Reviewed license and source |
 |---|---|---|
-| OpenSSL 3 (`libssl`, `libcrypto`) | TLS, cryptographic WebSocket primitives, QUIC ossl adapter | [Apache-2.0](https://openssl-library.org/source/license/); the source-built CI baseline uses [OpenSSL 3.5.9](https://github.com/openssl/openssl/blob/openssl-3.5.9/LICENSE.txt) |
-| zlib | WebSocket permessage-deflate | [Zlib](https://zlib.net/zlib_license.html); version comes from the selected system or package-manager installation |
-| nghttp2 | HTTP/2 and HPACK | [MIT, pinned source 1.70.0](https://github.com/nghttp2/nghttp2/blob/v1.70.0/COPYING) |
-| ngtcp2 and its ossl adapter | QUIC transport and OpenSSL integration | [MIT, pinned source 1.22.1](https://github.com/ngtcp2/ngtcp2/blob/v1.22.1/COPYING), plus embedded notices below |
-| nghttp3 | HTTP/3 and QPACK | [MIT, pinned source 1.15.0](https://github.com/ngtcp2/nghttp3/blob/v1.15.0/COPYING), plus embedded notices below |
+| OpenSSL 3 (`libssl`, `libcrypto`) | TLS, cryptographic WebSocket primitives, QUIC ossl adapter | [Apache-2.0](https://openssl-library.org/source/license/); the locked source build uses [OpenSSL 4.1.0](https://github.com/openssl/openssl/blob/openssl-4.1.0/LICENSE.txt) |
+| zlib | WebSocket permessage-deflate | [Zlib](https://zlib.net/zlib_license.html); the locked source build uses [zlib 1.4](https://github.com/madler/zlib/blob/v1.4/LICENSE) |
+| nghttp2 | HTTP/2 and HPACK | [MIT, pinned source 1.71.0-mira.1](https://github.com/dqsjqian/nghttp2/blob/v1.71.0-mira.1/COPYING) (maintenance fork of upstream 1.71.0) |
+| ngtcp2 and its ossl adapter | QUIC transport and OpenSSL integration | [MIT, pinned source 1.26.0](https://github.com/ngtcp2/ngtcp2/blob/v1.26.0/COPYING), plus embedded notices below |
+| nghttp3 | HTTP/3 and QPACK | [MIT, pinned source 1.19.0-mira.1](https://github.com/dqsjqian/nghttp3/blob/v1.19.0-mira.1/COPYING) (maintenance fork of upstream 1.19.0), plus embedded notices below |
 
 The base core, transport and HTTP/1 modules require no external protocol
 library. Optional modules bring in the libraries listed above. OpenSSL's
@@ -32,10 +32,10 @@ Top-level COPYING files alone do not identify every upstream contributor:
 
 | Embedded component | Where it is used | License |
 |---|---|---|
-| sfparse structured-field parser | nghttp2 and nghttp3 library sources | MIT; nghttp3 carries [sfparse at its pinned submodule revision](https://github.com/ngtcp2/sfparse/blob/ff7f230e7df2844afef7dc49631cda03a30455f3/COPYING) |
+| sfparse structured-field parser | nghttp2 and nghttp3 library sources | MIT; nghttp3 carries [sfparse at its pinned submodule revision](https://github.com/ngtcp2/sfparse/blob/4b313cfd2e1b389ae632b36dcd50402307289af2/COPYING) |
 | Bjoern Hoehrmann UTF-8 DFA | Both sfparse implementations | MIT notice embedded in the corresponding `sfparse.c` sources |
 | PCG random generator | `ngtcp2_pcg.c` | Apache-2.0 OR MIT; Mira's dependency packaging uses the [MIT option](https://github.com/imneme/pcg-c/blob/83252d9c23df9c82ecb42210afed61a7b42402d7/LICENSE-MIT.txt) |
-| Chromium/QUICHE window filter | `ngtcp2_window_filter.c` | [BSD-3-Clause at the referenced upstream revision](https://github.com/google/quiche/blob/5be974e29f7e71a196e726d6e2272676d33ab77d/LICENSE) |
+| Chromium/QUICHE window filter | `ngtcp2_window_filter.c` in ngtcp2 releases before 1.26.0; absent from the pinned 1.26.0 source | [BSD-3-Clause at the referenced upstream revision](https://github.com/google/quiche/blob/5be974e29f7e71a196e726d6e2272676d33ab77d/LICENSE) |
 
 The protocol dependency builder installs the original top-level and nested
 license files and relevant source copyright notices under its prefix's

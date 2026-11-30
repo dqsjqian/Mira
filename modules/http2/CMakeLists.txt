@@ -1,11 +1,11 @@
 # Protocol library versions, revisions and hashes are pinned in
-# scripts/protocol-dependencies.json; see docs/PROTOCOL-DEPENDENCIES.md.
+# dependencies.json; see docs/dependencies.md.
 # No dependency downloads occur during CMake configuration.
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(NGHTTP2 1.61 REQUIRED)
 
 # The HTTP/2 module must link the nghttp2 from the ForgeDeps recipe graph
-# (1.70.0-mira.1), never a host/toolchain copy: the recipe carries
+# (dqsjqian/nghttp2 -mira releases), never a host/toolchain copy: the recipe carries
 # Mira-specific behavior the stock library lacks, and a silent downgrade
 # used to surface only as mira_http2 test failures. Fail at configure
 # time, naming both sides of the mismatch. The check is path-based so a
@@ -21,7 +21,7 @@ if(DEFINED _mira_dependency_prefixes)
     endforeach()
     if(NOT _mira_nghttp2_from_recipe)
         message(FATAL_ERROR
-            "Mira HTTP/2 requires nghttp2 from the ForgeDeps recipe graph (1.70.0-mira.1), "
+            "Mira HTTP/2 requires nghttp2 from the ForgeDeps recipe graph (dependencies.json), "
             "but found ${NGHTTP2_LIBRARY} (version ${NGHTTP2_VERSION}). "
             "Check that the ForgeDeps dependency prefixes come before any toolchain paths.")
     endif()
