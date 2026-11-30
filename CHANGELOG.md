@@ -23,7 +23,7 @@ records; they are not additional definitions of the current build version.
 - Dependencies are locked to their latest releases: OpenSSL 4.1.0, zlib 1.4,
   ngtcp2 1.26.0, and the maintenance forks nghttp2 1.71.0-mira.1 and
   nghttp3 1.19.0-mira.1 (upstream 1.71.0 / 1.19.0 plus the CONNECT 2xx
-  tunnel fix). Build tooling: ForgeDeps 0.4.13, ForgeRecipes 0.1.10.
+  tunnel fix). Build tooling: ForgeDeps 0.4.13, ForgeRecipes 0.1.11.
 - The TLS module and its tests build without deprecation warnings against
   OpenSSL 4.1, so `MIRA_WARNINGS_AS_ERRORS` builds keep working; OpenSSL 3.x
   remains supported. On Windows, `OpenSSL::Crypto` also links `bcrypt`, which
