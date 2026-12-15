@@ -81,11 +81,9 @@ struct Engine::Impl {
     std::uint64_t clock = 0;
     std::size_t output_bytes = 0, input_bytes = 0, header_bytes = 0, input_chunks = 0;
     std::vector<Event> events;
-    std::size_t retained_chunk_count() const {
-        std::size_t total = 0;
-        for (const auto& [id, stream] : streams) { (void)id; total += stream.output.size(); }
-        return total;
-    }
+    // Includes offered chunks until acknowledged, cancelled or replayed.
+    std::size_t output_chunks = 0;
+    std::size_t retained_chunk_count() const noexcept { return output_chunks; }
     struct Stream {
         std::deque<quic::Bytes> output;
         std::size_t offered = 0, acked = 0, queued = 0, produced = 0;
@@ -303,6 +301,7 @@ struct Engine::Impl {
                     stream.acked -= size;
                     stream.queued -= size;
                     s.output_bytes -= size;
+                    --s.output_chunks;
                     --stream.offered;
                     stream.output.pop_front();
                 }
@@ -320,6 +319,7 @@ struct Engine::Impl {
                 it->second.fields.clear();
                 s.output_bytes -= it->second.queued;
                 it->second.queued = it->second.offered = it->second.acked = 0;
+                s.output_chunks -= it->second.output.size();
                 it->second.output.clear();
                 it->second.closed = true;
                 if (code != NGHTTP3_H3_NO_ERROR && !it->second.error)
@@ -480,6 +480,7 @@ struct Engine::Impl {
                 if (!stream.output.empty()) {
                     body = std::move(stream.output.front());
                     stream.output.pop_front();
+                    --output_chunks;
                 }
                 output_bytes -= stream.queued;
                 stream.queued = 0;
@@ -641,6 +642,7 @@ struct Engine::Impl {
         if (stream.body_forbidden) body = {};
         if (!body.empty() && retained_chunk_count() >= limits.max_events) return fail(Errc::would_block);
         if (!body.empty()) stream.output.emplace_back(body.begin(), body.end());
+        if (!body.empty()) ++output_chunks;
         stream.queued = stream.produced = body.size();
         output_bytes += body.size();
         std::vector<nghttp3_nv> nv;
@@ -659,6 +661,7 @@ struct Engine::Impl {
         if (rv < 0) {
             output_bytes -= stream.queued;
             stream.queued = 0;
+            output_chunks -= stream.output.size();
             stream.output.clear();
             if (nghttp3_err_is_fatal(rv)) failed = true;
             return std::unexpected(http3_error(rv));
@@ -882,6 +885,7 @@ Result<void> Engine::write_body(std::int64_t id, std::span<const std::byte> body
         return std::unexpected(http3_error(rv));
     }
     stream.queued += body.size();
+    if (!body.empty()) ++s.output_chunks;
     s.output_bytes += body.size();
     if (!stream.accepted) stream.produced += body.size();
     stream.finished = end;
@@ -982,6 +986,7 @@ Result<void> Engine::cancel(std::int64_t id) {
         // lower. Keep its ID reservation, but release the retained payload now.
         s.output_bytes -= stream.queued;
         stream.queued = 0;
+        s.output_chunks -= stream.output.size();
         stream.output.clear();
         stream.replay.clear();
         return {};

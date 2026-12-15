@@ -19,6 +19,9 @@ struct Options {
     transport::tcp::DialOptions dial{};
     /// Shared connection slots covering connecting, active and idle sessions.
     std::optional<ResourceBudget> admission_budget{};
+    /// Under shared budget pressure, allow reclaiming a still-fresh idle
+    /// connection owned by this client. Disable to reclaim only expired ones.
+    bool evict_fresh_idle = true;
 };
 
 /// Owning client composition; factories hold fixed TLS configuration and pools
@@ -182,6 +185,18 @@ private:
             ResourceBudget::Reservation admission;
             if (state->options.admission_budget) {
                 auto acquired = state->options.admission_budget->try_acquire(1);
+                // The per-origin lease is already reserved. Reclaim only idle
+                // connections owned by this client; never retry a sent request.
+                if (!acquired && acquired.error() == Errc::would_block) {
+                    Pool* victim = nullptr;
+                    for (auto& entry : state->pools) {
+                        auto* candidate = entry.second.get();
+                        if (candidate->idle() && (!victim || candidate->oldest_idle() < victim->oldest_idle()))
+                            victim = candidate;
+                    }
+                    if (victim && victim->release_oldest_idle(!state->options.evict_fresh_idle))
+                        acquired = state->options.admission_budget->try_acquire(1);
+                }
                 if (!acquired) co_return fail(acquired.error());
                 admission = std::move(*acquired);
             }

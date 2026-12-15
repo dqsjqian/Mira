@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 
@@ -296,6 +297,38 @@ void test_resolver_lifetime() {
     CHECK(loop.outstanding() == 0);
 }
 
+void test_rotating_cache_keys() {
+    test::section("DNS: rotating hits survive rehash and preserve LRU order");
+    auto loop = EventLoop::create().value();
+    std::atomic<int> calls{0};
+    auto resolver = Resolver::create({.workers = 1,
+        .cache = {.capacity = 128, .positive_lifetime = 1h, .negative_lifetime = 1h}},
+        [&](const ResolveQuery& query, std::size_t) -> Answer {
+            ++calls;
+            if (query.hostname == "key0") return Resolver::Endpoints{};
+            return Resolver::Endpoints{Endpoint::loopback(443)};
+        }).value();
+    auto lookup = [&](int key) {
+        Answer answer;
+        bool done = false;
+        auto task = resolver.resolve(loop, {"key" + std::to_string(key), "443"});
+        CHECK(loop.run_until_complete(collect(std::move(task), answer, done)).has_value());
+        CHECK(done && answer.has_value() == (key != 0));
+    };
+    for (int i = 0; i < 128; ++i) lookup(i);
+    for (int i = 0; i < 128; ++i) lookup(i);
+    CHECK(calls == 128);
+    lookup(0);
+    lookup(128);
+    lookup(0);
+    CHECK(calls == 129);
+    lookup(1);
+    CHECK(calls == 130);
+    resolver.clear_cache();
+    lookup(0);
+    CHECK(calls == 131);
+}
+
 void test_cache_policy() {
     test::section("DNS bounded policy cache, negative results, expiry and key isolation");
     auto loop = EventLoop::create().value();
@@ -439,6 +472,7 @@ int main() {
     test_result_priority();
     test_resolver_lifetime();
     test_cache_policy();
+    test_rotating_cache_keys();
     test_shared_query_cancellation();
     return test::summary();
 }

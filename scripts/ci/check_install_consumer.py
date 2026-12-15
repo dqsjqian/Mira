@@ -66,12 +66,17 @@ def cache_values(build):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-dir', type=Path, required=True)
-    parser.add_argument('--config', default='Debug')
+    parser.add_argument('--config', help='Defaults to the single-configuration build type, otherwise Debug')
     parser.add_argument('--expect-http3-only', action='store_true')
     parser.add_argument('--output-dir', type=Path, help='retain evidence in a new directory instead of temporary cleanup')
     args = parser.parse_args()
     build = args.build_dir.resolve()
     cache = cache_values(build)
+    # An untyped single-config tree installs a NOCONFIG export. Substituting
+    # Debug here would omit its import locations. Preserve an explicit ''.
+    if args.config is None:
+        args.config = ('Debug' if cache.get('CMAKE_CONFIGURATION_TYPES') else
+                       cache.get('CMAKE_BUILD_TYPE', ''))
     version = cache['CMAKE_PROJECT_VERSION']
     major, minor, patch = (int(part) for part in version.split('.'))
     version_checks = f'''

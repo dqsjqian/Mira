@@ -6,6 +6,24 @@ records; they are not additional definitions of the current build version.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-15
+
+### Added
+
+- Reclaim the oldest idle connection owned by a client when a shared connection
+  budget is full. Set `evict_fresh_idle` to `false` to reclaim only expired
+  connections. Active leases are never evicted.
+
+### Changed
+
+- Index resolver cache entries by the full query and expiry time, preserving
+  LRU order, positive and negative lifetimes and explicit cache invalidation.
+- Drain cancelled operations from a dedicated queue on POSIX and Windows.
+- Defer compaction of partially read HTTP/2 CONNECT bodies and track retained
+  HTTP/3 output chunks without scanning all streams.
+- Verify installed SDK consumers with the producer's single-configuration
+  build type, including builds without a named configuration.
+
 ## [1.4.0] - 2026-11-30
 
 ### Changed

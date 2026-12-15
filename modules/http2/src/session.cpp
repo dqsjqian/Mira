@@ -138,6 +138,12 @@ struct Session::Impl {
     ResourceBudget::Reservation reservation;
     struct Entry {
         Stream visible;
+        std::size_t consumed_prefix = 0;
+        void compact_body() noexcept {
+            if (!consumed_prefix) return;
+            visible.body.erase(visible.body.begin(), visible.body.begin() + static_cast<std::ptrdiff_t>(consumed_prefix));
+            consumed_prefix = 0;
+        }
         Headers block;
         std::size_t header_bytes = 0;
         std::size_t received_bytes = 0;
@@ -376,7 +382,7 @@ struct Session::Impl {
                 return nghttp2_session_consume_connection(self.session, size);
             }
             auto& e = it->second;
-            const auto retained = e.accepted ? e.visible.body.size() : e.received_bytes;
+            const auto retained = e.accepted ? e.visible.body.size() - e.consumed_prefix : e.received_bytes;
             if (size > self.limits.max_body_bytes - retained) {
                 int result = nghttp2_session_consume_connection(self.session, size);
                 if (result != 0) return result;
@@ -389,6 +395,8 @@ struct Session::Impl {
             }
             if (!e.accepted) e.received_bytes += size;
             const auto* first = reinterpret_cast<const std::byte*>(bytes);
+            if (e.consumed_prefix && (e.consumed_prefix >= retained ||
+                size > self.limits.max_body_bytes - e.visible.body.size())) e.compact_body();
             e.visible.body.insert(e.visible.body.end(), first, first + size);
             return 0;
         });
@@ -645,13 +653,14 @@ Result<std::size_t> Session::read_connect(std::int32_t id, std::span<std::byte> 
     if (!state->accepted) return fail(Errc::not_supported);
     if (destination.empty()) return std::size_t{0};
     auto& e = impl_->entries.at(id);
-    const auto count = std::min(destination.size(), e.visible.body.size());
+    const auto count = std::min(destination.size(), e.visible.body.size() - e.consumed_prefix);
     if (!count) return fail(state->remote_end ? Errc::eof : Errc::would_block);
     int rc = nghttp2_session_consume_connection(impl_->session, count);
     if (!rc && !e.visible.closed) rc = nghttp2_session_consume_stream(impl_->session, id, count);
     if (rc) return fail(engine_error(rc));
-    std::copy_n(e.visible.body.begin(), count, destination.begin());
-    e.visible.body.erase(e.visible.body.begin(), e.visible.body.begin() + static_cast<std::ptrdiff_t>(count));
+    std::copy_n(e.visible.body.begin() + static_cast<std::ptrdiff_t>(e.consumed_prefix), count, destination.begin());
+    e.consumed_prefix += count;
+    if (e.consumed_prefix == e.visible.body.size()) e.compact_body();
     return count;
 }
 Result<std::size_t> Session::write_connect(std::int32_t id, std::span<const std::byte> source) {
@@ -702,6 +711,7 @@ Result<std::vector<std::byte>> Session::take_body(std::int32_t id) {
     auto it = s.entries.find(id);
     if (it == s.entries.end()) return fail(Errc::invalid_argument);
     auto& e = it->second;
+    e.compact_body();
     int rc = nghttp2_session_consume_connection(s.session, e.visible.body.size());
     if (!rc && !e.visible.closed) rc = nghttp2_session_consume_stream(s.session, id, e.visible.body.size());
     if (rc) return fail(engine_error(rc));
@@ -743,7 +753,10 @@ void Session::close(Error reason) {
 }
 const Stream* Session::stream(std::int32_t id) const noexcept {
     auto it = impl_->entries.find(id);
-    return it == impl_->entries.end() ? nullptr : &it->second.visible;
+    if (it == impl_->entries.end()) return nullptr;
+    // Materialize the public contiguous view only when it is requested.
+    it->second.compact_body();
+    return &it->second.visible;
 }
 std::vector<std::int32_t> Session::streams() const {
     std::vector<std::int32_t> result;

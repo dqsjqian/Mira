@@ -265,6 +265,35 @@ Task<void> exercise(EventLoop& loop, Server& server) {
         CHECK_VALUE(!result && result.error() == Errc::timed_out);
     }
     {
+        auto shared_options = options;
+        ResourceBudget one{1};
+        shared_options.admission_budget = one;
+        shared_options.max_origins = 2;
+        auto shared = HttpClient::create(loop, {}, shared_options, {}, backend);
+        CHECK_VALUE(shared);
+        auto a = co_await shared->acquire("first.test", port);
+        CHECK_VALUE(a);
+        auto active = co_await shared->acquire("second.test", port);
+        CHECK_VALUE(!active && active.error() == Errc::would_block);
+        CHECK_VALUE(a->recycle());
+        auto b = co_await shared->acquire("second.test", port);
+        CHECK_VALUE(b);
+        CHECK_VALUE(one.used() == 1);
+        CHECK_VALUE(b->recycle());
+        shared->close();
+        CHECK_VALUE(one.used() == 0);
+        shared_options.evict_fresh_idle = false;
+        shared_options.idle_timeout = 1h;
+        auto strict = HttpClient::create(loop, {}, shared_options, {}, backend);
+        CHECK_VALUE(strict);
+        auto held = co_await strict->acquire("first.test", port);
+        CHECK_VALUE(held && held->recycle());
+        auto blocked = co_await strict->acquire("second.test", port);
+        CHECK_VALUE(!blocked && blocked.error() == Errc::would_block);
+        strict->close();
+        CHECK_VALUE(one.used() == 0);
+    }
+    {
         auto isolated_options = options;
         isolated_options.max_origins = 1;
         auto isolated = HttpClient::create(loop, {}, isolated_options, {}, backend);

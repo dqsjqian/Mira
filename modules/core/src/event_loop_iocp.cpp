@@ -165,6 +165,8 @@ public:
         /// query Winsock with it and never `CancelIoEx` on it again.
         bool handle_closed{false};
         bool cancel_pending{false};
+        Operation* cancel_prev{};
+        Operation* cancel_next{};
 
         /// The answer, decided before the operation could be resolved.
         ///
@@ -683,8 +685,7 @@ public:
             {
                 const std::lock_guard lock{mutex_};
                 if (auto operation = operations_.find(id); operation != operations_.end()) {
-                    operation->second->cancel_pending = true;
-                    ++pending_cancels_;
+                    pending_cancels_.push(*operation->second);
                 }
             }
             wake_from_submit();
@@ -741,7 +742,7 @@ public:
             // pending, so it is never what guarantees progress — leaving
             // `pending_cancels_` out would let the loop block with a
             // cancellation sitting in it.
-            const bool queued = !posted_.empty() || pending_cancels_ != 0 || stopped();
+            const bool queued = !posted_.empty() || pending_cancels_.head != nullptr || stopped();
             timeout_ms = detail::resolve_timeout_ms(timeout, timers_.earliest(), queued);
         }
 
@@ -799,14 +800,10 @@ public:
         {
             const std::lock_guard lock{mutex_};
             expired_count = timers_.extract_expired(detail::Clock::now(), expired);
-            if (pending_cancels_ != 0) {
-                for (auto& [id, operation] : operations_) {
-                    if (!operation->cancel_pending) continue;
-                    cancels[cancel_count++] = id;
-                    operation->cancel_pending = false;
-                    --pending_cancels_;
-                    if (cancel_count == cancels.size()) break;
-                }
+            while (pending_cancels_.head && cancel_count < cancels.size()) {
+                auto& op = *pending_cancels_.head;
+                cancels[cancel_count++] = op.id;
+                pending_cancels_.unlink(op);
             }
             posted_.drain_into(to_run);
             wake_pending_.store(false, std::memory_order_release);
@@ -1089,7 +1086,7 @@ private:
                 return {};
             }
             owned = std::move(it->second);
-            if (owned->cancel_pending) --pending_cancels_;
+            pending_cancels_.unlink(*owned);
             operations_.erase(it);
             timers_.cancel(owned->wake);
             timers_.cancel(owned->deadline);
@@ -1119,7 +1116,7 @@ private:
     std::unordered_map<detail::OperationId, std::unique_ptr<Operation>> operations_{};
     detail::TimerQueue timers_{};
     detail::PostQueue posted_{};
-    std::size_t pending_cancels_{0};
+    detail::CancellationQueue<Operation> pending_cancels_;
     detail::OperationId next_id_{detail::kNoOperation};
 
     /// Non-zero while a batch is being delivered. Loop thread only, which is

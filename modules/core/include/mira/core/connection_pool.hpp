@@ -84,6 +84,18 @@ public:
     void close() noexcept { state_->closed = true; state_->idle.clear(); }
     [[nodiscard]] std::size_t active_and_idle() const noexcept { return state_->slots.used(); }
     [[nodiscard]] std::size_t idle() const noexcept { return state_->idle.size(); }
+    /// Recycle appends in chronological order. Compare across origins before
+    /// releasing anything; an active lease never participates in eviction.
+    [[nodiscard]] Clock::time_point oldest_idle() const noexcept {
+        return state_->idle.empty() ? Clock::time_point::max() : state_->idle.front().returned;
+    }
+    bool release_oldest_idle(bool expired_only) {
+        auto& idle = state_->idle;
+        if (idle.empty() || (expired_only && Clock::now() - idle.front().returned < state_->idle_timeout))
+            return false;
+        idle.erase(idle.begin());
+        return true;
+    }
 private:
     template<typename Factory>
     static Task<Result<Lease>> acquire_impl(std::shared_ptr<State> state, Factory factory,

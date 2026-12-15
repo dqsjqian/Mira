@@ -17,7 +17,9 @@
 #include <condition_variable>
 #include <deque>
 #include <list>
+#include <map>
 #include <mutex>
+#include <unordered_map>
 #include <new>
 #include <stop_token>
 #include <thread>
@@ -150,10 +152,70 @@ public:
         bool shutdown{false};
     };
 
+    struct QueryHash {
+        std::size_t operator()(const ResolveQuery& key) const noexcept {
+            auto hash = std::hash<std::string>{}(key.hostname);
+            auto mix = [&](std::size_t value) {
+                hash ^= value + 0x9e3779b9U + (hash << 6U) + (hash >> 2U);
+            };
+            mix(std::hash<std::string>{}(key.service));
+            mix(std::hash<std::optional<Family>>{}(key.family));
+            mix(std::hash<ResolveTransport>{}(key.transport));
+            return hash;
+        }
+    };
+    struct QueryEqual {
+        bool operator()(const ResolveQuery& a, const ResolveQuery& b) const noexcept {
+            return a.hostname == b.hostname && a.service == b.service &&
+                   a.family == b.family && a.transport == b.transport;
+        }
+    };
+    struct CacheEntry;
+    using Lru = std::list<CacheEntry>;
+    using Expirations = std::multimap<Clock::time_point, Lru::iterator>;
     struct CacheEntry {
         ResolveQuery query;
         Result<Endpoints> result;
-        Clock::time_point expires;
+        Expirations::iterator expiry;
+    };
+    struct Cache {
+        // List nodes own keys. Splice preserves node addresses. Erase both
+        // indices before releasing a node, including on allocation failure.
+        Lru lru;
+        std::unordered_map<std::reference_wrapper<const ResolveQuery>, Lru::iterator,
+                           QueryHash, QueryEqual> index;
+        Expirations expirations;
+
+        void erase(Lru::iterator node) {
+            index.erase(std::cref(node->query));
+            expirations.erase(node->expiry);
+            lru.erase(node);
+        }
+        void clear() {
+            index.clear();
+            expirations.clear();
+            lru.clear();
+        }
+        void insert(const ResolveQuery& query, const Result<Endpoints>& result,
+                    Clock::time_point now, Clock::duration lifetime, std::size_t capacity) {
+            // Bound cleanup per insertion. If more have expired, the oldest
+            // expiry still takes precedence over a live LRU victim.
+            for (int i = 0; i < 8 && !expirations.empty() && expirations.begin()->first <= now; ++i)
+                erase(expirations.begin()->second);
+            if (auto old = index.find(std::cref(query)); old != index.end()) erase(old->second);
+            lru.push_front({query, result, expirations.end()});
+            auto node = lru.begin();
+            try {
+                node->expiry = expirations.emplace(now + lifetime, node);
+                index.emplace(std::cref(node->query), node);
+            } catch (...) {
+                if (node->expiry != expirations.end()) expirations.erase(node->expiry);
+                lru.pop_front();
+                throw;
+            }
+            if (lru.size() > capacity)
+                erase(expirations.begin()->first <= now ? expirations.begin()->second : std::prev(lru.end()));
+        }
     };
 
     struct State {
@@ -163,17 +225,17 @@ public:
         std::condition_variable ready;
         std::deque<std::shared_ptr<Job>> queue;
         std::vector<std::shared_ptr<Job>> active;
-        std::list<CacheEntry> cache;
+        std::unique_ptr<Cache> cache;
         bool closing{false};
 
         State(ResolverOptions value, Backend resolve) : options(value), backend(std::move(resolve)) {
             active.reserve(options.workers);
+            if (options.cache.capacity) cache = std::make_unique<Cache>();
         }
     };
 
     static bool same_query(const ResolveQuery& a, const ResolveQuery& b) noexcept {
-        return a.hostname == b.hostname && a.service == b.service &&
-               a.family == b.family && a.transport == b.transport;
+        return QueryEqual{}(a, b);
     }
 
     static bool waiting(const std::shared_ptr<Waiter>& waiter) {
@@ -191,14 +253,9 @@ public:
         if (result) lifetime = policy.positive_lifetime;
         else if (result.error() == resolver_error(EAI_NONAME)) lifetime = policy.negative_lifetime;
         if (policy.capacity == 0 || lifetime <= lifetime.zero() || shared.closing || !job.cacheable) return;
-        const auto now = Clock::now();
-        std::erase_if(shared.cache, [&](const auto& entry) {
-            return entry.expires <= now || same_query(entry.query, job.query);
-        });
         // Cache allocation failure must not lose a completed result or kill a worker.
         try {
-            shared.cache.push_front({job.query, result, now + lifetime});
-            while (shared.cache.size() > policy.capacity) shared.cache.pop_back();
+            shared.cache->insert(job.query, result, Clock::now(), lifetime, policy.capacity);
         } catch (const std::bad_alloc&) {
         }
     }
@@ -330,13 +387,16 @@ public:
         {
             const std::lock_guard lock{shared->mutex};
             if (shared->closing) co_return fail(Errc::cancelled);
-            const auto now = Clock::now();
-            std::erase_if(shared->cache, [&](const auto& entry) { return entry.expires <= now; });
-            const auto cached = std::find_if(shared->cache.begin(), shared->cache.end(),
-                [&](const auto& entry) { return same_query(query, entry.query); });
-            if (cached != shared->cache.end()) {
-                shared->cache.splice(shared->cache.begin(), shared->cache, cached);
-                co_return shared->cache.front().result;
+            if (auto* cache = shared->cache.get()) {
+                const auto found = cache->index.find(std::cref(query));
+                if (found != cache->index.end()) {
+                    const auto cached = found->second;
+                    if (cached->expiry->first > Clock::now()) {
+                        cache->lru.splice(cache->lru.begin(), cache->lru, cached);
+                        co_return cached->result;
+                    }
+                    cache->erase(cached);
+                }
             }
             std::erase_if(shared->queue, [](const auto& pending) {
                 prune_waiters(*pending);
@@ -406,7 +466,7 @@ void Resolver::clear_cache() {
     if (!impl_) return;
     const auto& state = impl_->state;
     const std::lock_guard lock{state->mutex};
-    state->cache.clear();
+    if (state->cache) state->cache->clear();
     for (const auto& job : state->queue) job->cacheable = false;
     for (const auto& job : state->active) job->cacheable = false;
 }

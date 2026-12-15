@@ -13,8 +13,8 @@ using Server = quic::Dispatcher<Engine>;
 /// immediately send ingest().reply (or discard it); Retry never enters poll().
 /// Reservations cover QUIC send/receive payload, HTTP/3 send/receive body and
 /// retained decoded header accounting, plus both engines' event queue limits.
-/// Each nonempty HTTP/3 output chunk costs at least one body byte, so reserving
-/// max_buffered_body queue entries covers the worst-case one-byte chunks.
+/// HTTP/3 reserves max_events entries for incoming events and another
+/// max_events for retained output chunks, independently of the byte budget.
 /// Each live connection reserves 1200 closing bytes and one closing slot. Once
 /// closed it leaves size()/connection(), but its CIDs remain protected for at least
 /// three PTOs. Peer closes drain silently; local closes retransmit only on matching

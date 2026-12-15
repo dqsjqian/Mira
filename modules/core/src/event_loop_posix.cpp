@@ -78,6 +78,8 @@ public:
         /// not spend a syscall removing something already gone.
         bool armed{false};
         bool cancel_pending{false};
+        Operation* cancel_prev{};
+        Operation* cancel_next{};
 
         /// When a sleep should succeed, and when the caller's deadline cuts
         /// the operation short. Independent, and either may be absent.
@@ -345,8 +347,7 @@ public:
                 return;  // already resolved
             }
             // Stop callbacks are noexcept: cancellation must never allocate.
-            operation->second.cancel_pending = true;
-            ++pending_cancels_;
+            pending_cancels_.push(operation->second);
         }
         wake_from_submit();
     }
@@ -401,7 +402,7 @@ public:
             // and drained wholesale afterwards, so it is never what guarantees
             // progress — leaving `pending_cancels_` out would let the loop
             // block with a cancellation sitting in it.
-            const bool queued = !posted_.empty() || pending_cancels_ != 0 || stopped();
+            const bool queued = !posted_.empty() || pending_cancels_.head != nullptr || stopped();
             timeout_ms = detail::resolve_timeout_ms(timeout, timers_.earliest(), queued);
         }
 
@@ -482,14 +483,10 @@ public:
             }
 
             expired_count = timers_.extract_expired(detail::Clock::now(), expired);
-            if (pending_cancels_ != 0) {
-                for (auto& [id, operation] : operations_) {
-                    if (!operation.cancel_pending) continue;
-                    cancels[cancel_count++] = id;
-                    operation.cancel_pending = false;
-                    --pending_cancels_;
-                    if (cancel_count == cancels.size()) break;
-                }
+            while (pending_cancels_.head && cancel_count < cancels.size()) {
+                auto& op = *pending_cancels_.head;
+                cancels[cancel_count++] = op.id;
+                pending_cancels_.unlink(op);
             }
             posted_.drain_into(to_run);
         }
@@ -601,7 +598,7 @@ private:
             return {};
         }
         const Operation operation = it->second;
-        if (operation.cancel_pending) --pending_cancels_;
+        pending_cancels_.unlink(it->second);
         operations_.erase(it);
 
         Unlinked out{.found = true, .handle = operation.handle, .result = operation.result};
@@ -722,7 +719,7 @@ private:
     std::unordered_map<int, std::array<std::shared_ptr<bool>, 2>> datagrams_{};
     detail::TimerQueue timers_{};
     detail::PostQueue posted_{};
-    std::size_t pending_cancels_{0};
+    detail::CancellationQueue<Operation> pending_cancels_;
 
     // Swapped with the producer queue without allocating while dispatching.
     std::vector<detail::PostedWork> to_run_{};

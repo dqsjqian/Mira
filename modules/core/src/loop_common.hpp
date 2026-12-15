@@ -34,6 +34,32 @@ namespace Mira::detail {
 
 using Clock = std::chrono::steady_clock;
 
+// Intrusive queue: stop callbacks must not allocate. Backends keep operations
+// at stable addresses and unlink them under the same lock before erasure.
+template<class Operation>
+struct CancellationQueue {
+    Operation* head{};
+    Operation* tail{};
+
+    void push(Operation& op) noexcept {
+        if (op.cancel_pending) return;
+        op.cancel_pending = true;
+        op.cancel_prev = tail;
+        if (tail) tail->cancel_next = &op;
+        else head = &op;
+        tail = &op;
+    }
+    void unlink(Operation& op) noexcept {
+        if (!op.cancel_pending) return;
+        if (op.cancel_prev) op.cancel_prev->cancel_next = op.cancel_next;
+        else head = op.cancel_next;
+        if (op.cancel_next) op.cancel_next->cancel_prev = op.cancel_prev;
+        else tail = op.cancel_prev;
+        op.cancel_next = op.cancel_prev = nullptr;
+        op.cancel_pending = false;
+    }
+};
+
 /// Relative waits must not overflow into the past. Nonpositive delays are
 /// already due; excessively large positive delays wait until the clock limit.
 inline Clock::time_point deadline_after(Clock::time_point now, Clock::duration delay) noexcept {
