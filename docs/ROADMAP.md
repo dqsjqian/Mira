@@ -1,113 +1,50 @@
-# Roadmap and deferred decisions / 路线图与暂缓决策
+# Mira 的维护范围与设计决策
 
-This file records decisions taken on 2026-10-25 for the gaps in the
-Mira evaluation report, and the designs for the items deliberately
-**not** landed in that round. A decision here is a decision, not an
-omission: each deferred item states why it was not landed, what its
-design looks like, and what "done" requires. Nothing here promises a
-date; the acceptance criteria, not the calendar, define completion.
+**让常见请求容易写对，让复杂连接始终可控。** Mira 是独立的 C++23 网络库。应用可以只链接需要的组件，不必引入界面、AI 服务或 Aria。Mira 管网络，应用负责业务规则、凭据、存储和界面。
 
-## Decisions landed in 2026-10-25
+## 本轮决定
 
-### HTTP/3 is no longer marked experimental (P1-2)
+保留现有的 `EventLoop`、`Task`、`AsyncStream`、连接池和 `Session`。普通请求与按块接收共用这些实现，不新建运行时，不新增强制依赖。现有后端和公开组件以兼容维护为主，不承诺跨版本二进制兼容。新接口是否继续扩展，取决于真实应用能否减少重复代码，以及边界行为能否被自动验证。
 
-`MIRA_ENABLE_HTTP3` lost its `(experimental)` label. Evidence: independent
-aioquic and curl interop, Retry interop on Linux/macOS/Windows MSVC, and
-a 600-second loopback soak (13,548/13,548 requests). The option stays OFF
-by default; de-labelling is a maturity signal, not an enablement.
-Remaining boundaries are documented in README's "仍需验证的边界", not
-hidden by the label: WAN/multi-host evidence, reverse-role Extended
-CONNECT, and more implementations. The upstream ossl QUIC TLS adapter
-remains experimental upstream; that caveat stays in
-`modules/quic/CMakeLists.txt`.
+| 使用场景 | 选择与理由 |
+|---|---|
+| 小响应或普通提交 | `get` / `request` 持有请求参数，限制响应字节，读完再回池。由应用判断 HTTP 状态，不替应用重放请求。 |
+| 下载或流式事件 | `stream` 等每块数据处理完。HTTP 分块不等于事件，拆包、凭据与过期结果判断留给应用。 |
+| 代理、证书策略、自定义协议 | 保留 `ClientConnection` 和 `AsyncStream`。系统代理、原生信任和自定义路由不能被一层固定封装取代。 |
+| 消息循环与图形应用 | 网络对象归所属循环管理。跨线程前复制借用的数据，交付给界面前检查操作是否仍然有效。Aria 的 HTTP/REST/SSE 适配器提供服务端能力，不替应用发送请求。 |
 
-### HTTP timeouts default to 60 seconds (P1-3)
+完整用法见[客户端指南](CLIENT.md)，组件选择和平台边界见[协议参考](PROTOCOLS.md)。
 
-`http::ServerOptions::idle_timeout`, `http::ServerOptions::request_timeout`,
-and `http::ClientOptions::request_timeout` all default to 60 seconds
-(previously zero, i.e. disabled). Rationale: Mira's own rule is "closed
-by default, opened by configuration" for parser limits; time limits were
-the exception, and an unbounded wait is the time-domain equivalent of an
-unbounded parser. 60 seconds matches the de facto server timeout
-(nginx/Apache `Timeout 60`) and is generous for one size-bounded exchange
-(bodies are capped by `limits` by default). Zero still disables either
-bound for callers that opt out explicitly. A client raising `limits` for
-large downloads must raise `request_timeout` together; the header
-comments say so.
+## 验收依据
 
-### ABI policy (P2-10)
+- [独立安装包验证](../scripts/ci/check_install_consumer.py)在新工程中通过 `find_package(Mira)` 使用已安装头文件。基础客户端隐藏可选加密依赖；协议不匹配、预取消、过期请求均不应进入解析器或保留连接。
+- [HTTP 与 HTTPS 回环](../scripts/ci/check_fetch.py)检查同连接复用、二进制提交、状态码、异步接收器、长度限制、超时、取消、连接中断与恢复。测试服务端独立核对请求顺序和连接编号。可信与不可信的 TLS 测试证书分开验证。另见[连接池测试](../modules/client/tests/test_pool.cpp)和[流式上传](../modules/client/tests/upload_peer.cpp)。
+- [性能对照](PERFORMANCE.md)使用同一负载对比旧版会话、新版会话和新版流式入口。分别记录新连接、复用连接、首块正文、取消至释放和预算峰值。不用单机结果推断公网表现，也不把减少几行调用代码换算成生产效率。
+- 本地组合需以真实的 Mira 源码或安装包重建使用方，并核对编译和链接来源。分别记录 Release、ASan/UBSan、原生平台、模拟器与真机，不能用本地结果替代对应提交的跨平台 CI。正式发布条件见[发布指南](RELEASES.md)。
 
-See `docs/RELEASES.md`, "ABI policy" subsection: source compatibility
-within a major version is promised; binary compatibility is explicitly
-not promised across any release, including patch releases. The reasons
-are structural (templates, header-only modules, inline functions,
-coroutine frame layouts), not a lack of effort. Versioned inline
-namespaces plus a stable C-ABI surface plus CI ABI checks would be
-required to ever change this; that is out of scope until a
-major-version boundary forces the question.
+## 历史决策及适用条件
 
-## Deferred: io_uring backend (P2-2)
+以下记录来自 2026-10-25 起的设计评估。历史数据描述当时的测试对象，不是对所有版本的承诺。
 
-**Decision: not landed.** The README already states the governing rule:
-backends are chosen by real bottlenecks, not by feature name. epoll
-covers Linux correctness and performance today; no measured bottleneck
-justifies core-loop surgery in this round, and the sandbox cannot
-validate the kernel matrix (kernel >= 5.1, seccomp permitting
-`io_uring_setup`) that a backend must support.
+### HTTP/3 与默认超时（P1-2、P1-3）
 
-**Design sketch.** Mira's completion-based API does not change: the
-backend plugs into the core event loop's poller abstraction alongside
-epoll/kqueue/IOCP. Pieces: `io_uring_setup`/`io_uring_enter` via raw
-syscalls (core keeps zero third-party dependencies; no liburing),
-submission-queue batching, timer handling via timeout opcodes or the
-existing timer wheel, fd lifecycle identical to the epoll backend, and
-automatic fallback to epoll when the kernel is too old or the syscalls
-are blocked. SQPOLL is an opt-in tuning knob, not the default.
+`MIRA_ENABLE_HTTP3` 不再标为实验性，默认仍关闭。历史依据包括独立的 aioquic、curl 和 Linux/macOS/Windows MSVC Retry 互操作，以及 600 秒回环持续运行的 13,548 次成功请求。上游 ossl QUIC TLS 适配器仍有其自身的实验性声明；本库不把单机验证扩展为真实多机、WAN 或反向 Extended CONNECT 结论。
 
-**Acceptance.** The bench suite (`scripts/bench/`) shows a measured
-improvement over epoll on at least one bottleneck workload (not just
-"it compiles"); the full test suite stays green on gcc and clang;
-the fallback path (uring unavailable -> epoll) is covered by a test;
-CI covers a kernel matrix, not a single kernel.
+`http::ServerOptions::idle_timeout`、`http::ServerOptions::request_timeout` 与 `http::ClientOptions::request_timeout` 默认 60 秒，原值为零。服务端分别限制请求间空闲期和请求处理期；上面三个配置中的零表示关闭相应时限。单次操作的 `FetchOptions::timeout` 为零则表示立即到期。大文件需分别考虑正文大小和时间预算。
 
-## File transfer and remaining kernel zero-copy work (P2-3)
+### ABI 与后端（P2-10、P2-2）
 
-**Implemented portion (2026-10-26).** `FileSource`, `tcp::Socket::send_file`
-and `send_buffer` provide explicit copy/prefer-native/require-native policy
-and native/copied byte accounting. Files use Linux/macOS sendfile and Windows
-TransmitFile; copy mode has bounded allocation. Cancellation/deadline and
-close/destruction are tested, including actual suspended transfers. The source
-file must remain immutable until peer consumption; regular-file reads/page
-faults can block the loop. Userspace buffers currently copy on every platform;
-require-native refuses rather than misreporting this as zero-copy.
+同一主版本承诺源码兼容。模板、内联代码和协程帧的二进制布局可能随工具链或头文件变化，每次换 SDK 都要重新编译使用方。稳定的 C ABI、版本化命名空间和 ABI 检查不属于本系列承诺。
 
-**Still not implemented.** Linux pipe splice and MSG_ZEROCOPY error-queue
-completion. These remain separate from file sendfile support; P2-3 is not
-represented as an entirely completed Linux zero-copy matrix. Windows native
-runtime evidence for the new TransmitFile path is covered by the Windows IOCP
-Debug and Release CI jobs; a MinGW cross-build alone is not that evidence.
+Linux 使用 epoll。没有可复现的性能瓶颈时，不加入 `io_uring` 或额外的 liburing 依赖。若重新评估，必须在相同负载下优于 epoll，验证 GCC、Clang、多内核及系统限制下的回退；保持完成式接口、文件描述符生命周期和计时语义。评估范围包括 `io_uring_setup` / `io_uring_enter`、批量提交、内核超时与计时轮的取舍，以及内核版本或 seccomp 不允许时回退到 epoll。SQPOLL 只能显式开启。
 
-**Design sketch.** A transport-level `send_file` (and, separately,
-zero-copy send of userspace buffers):
-- Linux: `sendfile` for fd-to-socket, `splice` for pipe paths,
-  `MSG_ZEROCOPY` for userspace buffers with completion delivered via the
-  socket error queue — which fits Mira's completion model (completion
-  fires when the kernel releases the buffer).
-- macOS: `sendfile` with its different argument shape; no
-  `MSG_ZEROCOPY` equivalent, so userspace buffers fall back to copy.
-- Windows: `TransmitFile` for file handles; userspace buffers copy.
-- Fallback everywhere: the same API performs a plain copy loop when the
-  platform path is unavailable, and documents that it did. The caller
-  contract is uniform: buffers stay alive until completion, on every
-  platform, whether or not the kernel copied.
+### 文件传输（P2-3）
 
-**Acceptance.** Byte-equality loopback tests on all three platforms;
-bench shows a throughput/latency win on large transfers; the fallback
-path is tested, not just documented; the completion-lifetime contract
-is stated in the header and exercised by a test that reuses a buffer
-after completion only.
+2026-10-26 起，`FileSource`、`tcp::Socket::send_file` 和 `send_buffer` 区分复制、优先原生及强制原生三种策略。Linux/macOS 走 `sendfile`，Windows 走 `TransmitFile`。强制原生不支持时明确拒绝，回退复制只分配有界缓冲。用户空间缓冲当前使用复制，不把原生 API 计数称作零拷贝。
 
-## TCP TLS 1.3 0-RTT / early data (P2-5)
+源文件在对端读取完成前须保持不变。文件读取或缺页可能阻塞事件循环。取消不撤回已发送字节，缓冲只能在完成后复用。Windows 运行结果以 IOCP 原生测试为准。Linux 管道 `splice` 和 `MSG_ZEROCOPY` 不在支持范围；重新评估需要验证内核错误队列的完成通知、跨平台字节一致性、回退、取消与大文件实测收益。
+
+### TCP TLS 1.3 早期数据（P2-5）
 
 **状态。** 已接入真实 OpenSSL `SSL_write_early_data` / `SSL_read_early_data`
 和 `tls::Engine` / `tls::Stream` 驱动。普通握手保持默认禁用；共享的
@@ -155,39 +92,14 @@ OpenSSL session timeout。客户端取本地 timeout、服务端 ticket lifetime
 接受/同票据拒绝及 Mira 到 `s_server` 的原生早期数据互操作；原 H3 0-RTT
 测试随统一全协议回归继续验收。
 
-## Explicit client state, MQTT aliases and DNS validation
+### 请求状态、MQTT 与 DNS
 
-- P2-1: `RedirectOptions::state` explicitly enables bounded in-memory Cookie
-  and response-cache state, default off. Cookie scope is strict origin, not a
-  browser/public-suffix implementation. Cache only stores explicit fresh,
-  credential-free GET/200 responses; clear invalidates in-flight writes.
-- P2-7: MQTT 5 outbound topic aliases are per connection, bounded by the peer
-  and local quota, and published only after output admission. Reconnect resets
-  mappings; in-flight/checkpoint records retain full topics for reconstruction.
-  A broker and business exactly-once semantics are not provided.
-- P2-6: `MIRA_ENABLE_DNSSEC` builds optional `Mira::dnssec` with explicit DS
-  trust anchors, DNSKEY/DS/RRSIG chain validation and bounded Exchange-driven
-  evidence gathering. ECDSA-P256/SHA-256 and Ed25519 with SHA-256 DS are
-  supported. Unknown algorithms, missing evidence, negative-answer proofs and
-  wildcard expansion fail closed; this is not a complete recursive validator
-  or RFC5011 automatic trust-anchor manager. Ordinary `Mira::dns` remains free
-  of OpenSSL. `transport::system_dns_config` snapshots default DNS servers;
-  system NSS stays with `Resolver`/getaddrinfo, not a parallel NSS engine.
+- P2-1：`RedirectOptions::state` 显式启用有界 Cookie 与响应缓存，默认关闭。Cookie 只在严格同源范围内匹配，不实现浏览器公共后缀规则。仅缓存明确新鲜、无凭据的 GET/200 响应。清空状态也会使进行中的旧写入失效。
+- P2-7：MQTT 5 出站主题别名按连接管理，同时受本地和对端配额限制。输出获准后才发布映射，重连清空；在途记录和检查点保留完整主题用于重建。消息代理与业务事务的恰好一次语义由应用实现。
+- P2-6：可选 `MIRA_ENABLE_DNSSEC` 构建 `Mira::dnssec`，使用显式 DS 信任锚和有界查询验证 DNSKEY、DS、RRSIG 链，支持 ECDSA-P256/SHA-256 和 Ed25519，DS 摘要使用 SHA-256。未知算法、证据不足、否定应答证明与通配符展开均按失败处理。未实现完整的递归验证器或 RFC 5011 自动信任锚管理。`Mira::dns` 不依赖 OpenSSL；`transport::system_dns_config` 读取默认服务器快照，系统名称解析仍使用 `Resolver` 和 `getaddrinfo`。
 
-## Platform evidence and unresolved boundaries
+### 平台与互操作边界
 
-The 2026-10-26 mobile acceptance target is simulator/emulator execution, not
-physical-device execution. Both iOS arm64 Simulator and Android arm64 Emulator
-run the core, TCP/UDP, HTTP, TLS, MQTT, H2/H3 and DNSSEC suites through
-`scripts/ci/run_mobile_tests.py`. Host-side Python interop scripts are reported
-separately; Android adb-shell policy can reject filesystem Unix socket bind,
-which is an environment skip, not successful local-socket evidence. No security
-policy is disabled to make a test pass.
+2026-10-26 的移动验收对象为 iOS arm64 模拟器和 Android arm64 模拟器，使用 `scripts/ci/run_mobile_tests.py` 运行基础、TCP/UDP、HTTP、TLS、MQTT、H2/H3 和 DNSSEC 测试。宿主机脚本单独统计，Android 环境禁止文件系统 Unix 套接字绑定时按跳过记录，不关闭系统安全策略。
 
-Windows native IOCP, explicit Unix-domain/ancillary rejection and link-local
-zone dialing evidence from 2026-10-26 is recorded in ARCHITECTURE.md. P2-9 CONNECT
-204 uses the maintained nghttp2 1.71.0-mira.1 / nghttp3 1.19.0-mira.1 forks.
-Their capability macros enable 204 without status rewriting; upstream libraries
-without that capability retain explicit `not_supported`. See
-[dependency maintenance](dependencies.md).
-P2-2 io_uring remains the Linux-specific deferred work described above.
+原生 Windows IOCP、Unix-domain 和辅助数据的明确拒绝、链路本地作用域拨号见[架构记录](ARCHITECTURE.md)。P2-9 使用维护版 nghttp2 1.71.0-mira.1 / nghttp3 1.19.0-mira.1 的能力宏实现 CONNECT 204，不改写状态码；缺少对应能力的上游库保留 `not_supported`。详见[依赖维护](dependencies.md)。

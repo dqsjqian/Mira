@@ -47,6 +47,9 @@ target_compile_features(bench_loop_wake PRIVATE cxx_std_23)
 add_executable(bench_file_transfer file_transfer.cpp)
 target_link_libraries(bench_file_transfer PRIVATE Mira::transport Mira::warnings)
 
+add_executable(bench_client_fetch client_fetch.cpp)
+target_link_libraries(bench_client_fetch PRIVATE Mira::client Mira::warnings)
+
 add_executable(bench_h1_keepalive h1_keepalive.cpp)
 target_link_libraries(bench_h1_keepalive
     PRIVATE Mira::transport Mira::http Mira::warnings)

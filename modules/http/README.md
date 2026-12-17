@@ -1,63 +1,41 @@
 # modules/http — HTTP/1.1
 
-Written entirely against the stream concepts in `modules/core`. This module
-never names a socket type, which is what keeps one parser usable over TCP, over
-TLS, and over an in-memory buffer in tests. The layering check enforces it.
+本模块只依赖 `modules/core` 的流概念，不引用具体套接字类型。同一套解析器可用于 TCP、TLS 和测试中的内存缓冲区；分层检查会强制执行这一约束。
 
-Implemented here:
+| 接口 | 职责 |
+| --- | --- |
+| `RequestParser` | 增量解析请求，按 `decide_framing` 判定报文边界 |
+| `write_response_head` / `write_chunk` / `write_last_chunk` | 序列化并决定分帧方式；调用方自行传入 `Content-Length` 或 `Transfer-Encoding` 时直接报错，不静默丢弃 |
+| `ResponseWriter`、`serve_connection` | 驱动单连接请求循环，支持连接复用和流水线 |
+| `Limits`、`ServerOptions` | 默认启用保守限额 |
+| `grammar.hpp` | 解析和序列化共用 RFC 9110 字符类与列表拆分规则，避免两份 `tchar` 表产生分歧 |
 
-- `RequestParser` — incremental, with the framing rules in `decide_framing`.
-- `write_response_head` / `write_chunk` / `write_last_chunk` — serialisation
-  that owns framing, and refuses a caller-supplied `Content-Length` or
-  `Transfer-Encoding` rather than silently dropping it.
-- `ResponseWriter` and `serve_connection` — one connection's request loop,
-  keep-alive and pipelining included.
-- `Limits` and `ServerOptions` — the limit policy, closed by default.
-- `grammar.hpp` — the RFC 9110 character classes and list splitting, shared by
-  the parser and the serialiser. One definition on purpose: two copies of a
-  `tchar` table is the same disagreement this module exists to prevent, except
-  inside a single binary.
+<a id="rules-this-module-actually-follows"></a>
 
-## Rules this module actually follows
+## 报文边界与限额
 
-- **Reject, don't guess.** A `Content-Length` / `Transfer-Encoding` conflict is
-  an error, not a heuristic. So is whitespace before a colon, obsolete line
-  folding, a bare LF where CRLF is required, a CR anywhere else, a non-`tchar`
-  field name, and `chunked` appearing anywhere but last or more than once. Each
-  of those is a place where two implementations could disagree about where a
-  message ends, which is what request smuggling is made of.
-- **Limits closed by default.** Header count, header and start-line size, body
-  size, chunk size and chunk-extension size all have conservative defaults that
-  configuration opens, never the reverse.
+为防止不同实现对报文结束位置判断不一而引发请求走私，以下输入一律拒绝：
 
-## Not here, and why
+- `Content-Length` 与 `Transfer-Encoding` 冲突；`chunked` 重复或不在末尾。
+- 冒号前有空白、使用旧式折行、字段名包含非 `tchar` 字符。
+- 应为 CRLF 处只有 LF，或其他位置出现 CR。
 
-**Routing and static-file policy.** These remain application concerns; the
-`tiny_file_server` example demonstrates streaming downloads and explicitly
-opt-in uploads rather than providing a production file-service policy.
+默认限制首部数量、首部和起始行大小、正文大小、分块大小及分块扩展长度。需要更大限额时显式配置。
 
-## Streaming, clients, and verification
+<a id="not-here-and-why"></a>
 
-`RequestBodyReader` delivers streaming input; buffered handlers remain available.
-`ResponseWriter` supplies fixed-length responses, chunked streaming and
-explicit completion; HTTP/1.0 streams use connection-close framing. `ClientConnection` includes a response parser, streaming
-uploads, `Expect: 100-continue`, and concurrent early-response handling. The
-separate client module composes this protocol with transport and connection pools.
+## 应用负责的策略
 
-Request and response parser fuzz harnesses run in CI. Independent curl checks
-exercise HTTP/1 example servers; these complement, not replace, crafted-input
-and lifecycle regressions. Evidence is scoped to its tested revision/configuration.
+路由与静态文件策略由应用决定。`tiny_file_server` 仅演示流式下载和显式启用的上传，不提供生产环境的文件服务策略。
 
-HTTP/2 and HTTP/3 are separate optional modules. Shared field vocabulary is in
-`http_common`; neither includes this module's HTTP/1 connection machinery.
+<a id="streaming-clients-and-verification"></a>
 
-**A time bound that is on by default.** `ServerOptions::idle_timeout`,
-`ServerOptions::request_timeout` and `ClientOptions::request_timeout` default
-to 60 seconds. An explicit zero disables the corresponding window. Adjust
-the request timeout when increasing message limits for large or slow transfers.
+## 流式传输、客户端与验证
 
-Upload sources may accept `OperationOptions` to receive the exchange's stop
-token and absolute deadline. Server handlers can accept the same options as a
-fourth argument, or obtain them from `writer.operation_options()`. Pass these
-options through asynchronous callback work; callbacks that ignore cancellation
-cannot be forcibly stopped. Legacy callback signatures remain supported.
+- **服务端**：`RequestBodyReader` 流式读取请求，也可继续使用缓冲式处理器。`ResponseWriter` 支持定长响应、分块传输和显式结束；HTTP/1.0 流式响应以关闭连接标记结束。
+- **客户端**：`ClientConnection` 解析响应，支持流式上传、`Expect: 100-continue` 和上传期间并发处理提前到达的响应。独立的客户端模块负责组合协议、传输层与连接池。
+- **协议边界**：HTTP/2、HTTP/3 是独立可选模块，仅通过 `http_common` 共享字段定义，不引入 HTTP/1 连接机制。
+- **超时**：`ServerOptions::idle_timeout`、`ServerOptions::request_timeout`、`ClientOptions::request_timeout` 均默认 60 秒，显式设为零可关闭对应时限。为大文件或慢速传输放宽报文限额时，也要调整请求超时。
+- **取消**：上传源可接收 `OperationOptions`，取得本次交换的停止令牌和绝对截止时间。服务端处理器可用第四个参数接收同一组选项，也可从 `writer.operation_options()` 获取。异步回调应继续传递选项；忽略取消的回调无法被强制停止。旧回调签名仍受支持。
+
+CI 对请求和响应解析器做模糊测试，并用独立的 curl 检查 HTTP/1 示例服务器。这些检查不能代替构造输入与生命周期回归测试，结果只适用于实测修订版和配置。

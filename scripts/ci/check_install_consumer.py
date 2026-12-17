@@ -6,6 +6,7 @@ import contextlib
 from forgedeps.environments import read_environment
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -143,7 +144,7 @@ static_assert(std::string_view{{MIRA_VERSION_STRING}} == "{version}");
                        '-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF'])
         def case(name, find, *, source=None, links='transport http',
                  checks='', hidden=False, success=True, diagnostic=None, disabled=(),
-                 requested_version='', prelude=''):
+                 requested_version='', prelude='', wire=None):
             directory = root / name
             directory.mkdir()
             # Isolation is a property of each test project. Some intentionally
@@ -170,8 +171,19 @@ static_assert(std::string_view{{MIRA_VERSION_STRING}} == "{version}");
                 targets = ' '.join('Mira::' + name for name in links.split())
                 text += ('add_executable(consumer main.cpp)\n'
                          f'target_link_libraries(consumer PRIVATE {targets})\n'
-                         'enable_testing()\n'
-                         'add_test(NAME installed_api COMMAND consumer)\n')
+                         'enable_testing()\n')
+                if wire:
+                    driver = Path(__file__).with_name('check_fetch.py').resolve()
+                    if wire == 'tls':
+                        text += 'target_compile_definitions(consumer PRIVATE MIRA_CLIENT_TEST_TLS=1)\n'
+                    flags = {'plain': '', 'example': ' --example', 'tls': ' --tls'}[wire]
+                    openssl = cache.get('MIRA_CLIENT_OPENSSL_EXECUTABLE')
+                    if wire == 'tls' and openssl and not openssl.endswith('-NOTFOUND'):
+                        flags += f' --openssl [==[{Path(openssl).as_posix()}]==]'
+                    text += (f'add_test(NAME installed_api COMMAND [==[{Path(sys.executable).as_posix()}]==] '
+                             f'[==[{driver.as_posix()}]==] $<TARGET_FILE:consumer>{flags})\n')
+                else:
+                    text += 'add_test(NAME installed_api COMMAND consumer)\n'
             (directory / 'CMakeLists.txt').write_text(text, encoding='utf-8')
             command = ['cmake', '-S', str(directory), '-B', str(directory / 'build'),
                        *common]
@@ -307,14 +319,65 @@ int main() {
 ''')
         case('client-api', 'COMPONENTS client', links='client', hidden=True, source='''
 #include <mira/client/http.hpp>
+#include <atomic>
+#include <stop_token>
+
+Mira::Task<void> check_limits(Mira::client::HttpClient& client, bool& passed) {
+    std::stop_source stop;
+    stop.request_stop();
+    auto cancelled = co_await client.acquire("example.test", 80, {.stop = stop.get_token()});
+    if (cancelled || cancelled.error() != Mira::Errc::cancelled) co_return;
+    auto expired = co_await client.acquire("example.test", 80, {.deadline = Mira::Clock::now()});
+    if (expired || expired.error() != Mira::Errc::timed_out) co_return;
+    auto before = co_await client.get("http://example.test/", {.stop = stop.get_token()});
+    if (before || before.error() != Mira::Errc::cancelled) co_return;
+    auto late = co_await client.get("http://example.test/", {.deadline = Mira::Clock::now()});
+    if (late || late.error() != Mira::Errc::timed_out) co_return;
+    for (const char* url : {"https://example.test/", "http://user@example.test/", "http:///",
+                            "http://example.test:/", "http://example.test:0/", "http://example.test:65536/",
+                            "http://[example.test]/", "http://example.test/a b", "file:///tmp"}) {
+        auto result = co_await client.get(url);
+        if (result || result.error() != Mira::Errc::invalid_argument) co_return;
+    }
+    Mira::http::Request request;
+    request.target = "/";
+    auto mismatch = co_await Mira::client::request_with_redirects(client, "https", "example.test", 443, request);
+    passed = !mismatch && mismatch.error() == Mira::Errc::invalid_argument;
+}
+
 int main() {
     auto loop = Mira::EventLoop::create();
     if (!loop) return 1;
-    auto client = Mira::client::HttpClient::create(*loop, {});
-    return client && client->active_and_idle() == 0 ? 0 : 2;
+    std::atomic<bool> resolved{false};
+    auto backend = [&](const Mira::transport::ResolveQuery&, std::size_t)
+        -> Mira::Result<Mira::transport::Resolver::Endpoints> {
+        resolved = true;
+        return Mira::fail(Mira::Errc::invalid_argument);
+    };
+    bool passed = false;
+    {
+        auto client = Mira::client::HttpClient::create(*loop, {}, {}, {}, backend);
+        if (!client) return 2;
+        if (!loop->run_until_complete(check_limits(*client, passed))) return 3;
+        if (!passed || client->active_and_idle() != 0) return 4;
+    }
+    return !resolved.load() && loop->outstanding() == 0 ? 0 : 5;
 }
 ''')
+        repository = Path(__file__).resolve().parents[2]
+        fetch_peer = (repository / 'modules/client/tests/fetch_peer.cpp').read_text(encoding='utf-8')
+        example = (repository / 'examples/fetch.cpp').read_text(encoding='utf-8')
+        for page in ('README.md', 'README.en.md'):
+            contents = (repository / page).read_text(encoding='utf-8')
+            if f'```cpp\n{example.rstrip()}\n```' not in contents:
+                raise RuntimeError(f'{page} must include the tested examples/fetch.cpp verbatim')
+        case('fetch-http', 'COMPONENTS client', links='client', hidden=True,
+             source=fetch_peer, wire='plain')
+        case('fetch-example', 'COMPONENTS client', links='client', hidden=True,
+             source=example, wire='example')
         if 'client_tls' in installed:
+            case('fetch-https', 'COMPONENTS client_tls', links='client_tls',
+                 source=fetch_peer, wire='tls')
             case('client-tls-api', 'COMPONENTS client_tls', links='client_tls', source='''
 #include <mira/client/https.hpp>
 int main() {

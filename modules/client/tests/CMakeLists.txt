@@ -75,6 +75,14 @@ target_include_directories(mira_client_decompress_tests PRIVATE ${PROJECT_SOURCE
 add_test(NAME client_decompress COMMAND mira_client_decompress_tests)
 set_tests_properties(client_decompress PROPERTIES TIMEOUT 60)
 
+add_executable(mira_fetch_peer fetch_peer.cpp)
+target_link_libraries(mira_fetch_peer PRIVATE Mira::client Mira::warnings)
+if(MIRA_ENABLE_TLS)
+    add_executable(mira_fetch_tls_peer fetch_peer.cpp)
+    target_link_libraries(mira_fetch_tls_peer PRIVATE Mira::client_tls Mira::warnings)
+    target_compile_definitions(mira_fetch_tls_peer PRIVATE MIRA_CLIENT_TEST_TLS=1)
+endif()
+
 add_executable(mira_client_upload_peer upload_peer.cpp)
 target_link_libraries(mira_client_upload_peer PRIVATE Mira::client Mira::warnings)
 if(MIRA_ENABLE_TLS)
@@ -83,6 +91,10 @@ if(MIRA_ENABLE_TLS)
 endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME client_fetch_http
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/ci/check_fetch.py
+            $<TARGET_FILE:mira_fetch_peer>)
+    set_tests_properties(client_fetch_http PROPERTIES TIMEOUT 75)
     add_test(NAME client_stream_upload_interop
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/ci/check_http_stream_upload.py
             $<TARGET_FILE:mira_client_upload_peer>)
@@ -90,6 +102,11 @@ if(Python3_Interpreter_FOUND)
     if(MIRA_ENABLE_TLS)
         find_program(MIRA_CLIENT_OPENSSL_EXECUTABLE openssl HINTS "${OPENSSL_ROOT_DIR}/bin")
         if(MIRA_CLIENT_OPENSSL_EXECUTABLE)
+            add_test(NAME client_fetch_https
+                COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/ci/check_fetch.py
+                    $<TARGET_FILE:mira_fetch_tls_peer> --tls
+                    --openssl ${MIRA_CLIENT_OPENSSL_EXECUTABLE})
+            set_tests_properties(client_fetch_https PROPERTIES TIMEOUT 75)
             add_test(NAME client_https_upload_interop
                 COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/ci/check_http_stream_upload.py
                     $<TARGET_FILE:mira_client_upload_peer> --tls

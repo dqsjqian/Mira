@@ -1,63 +1,32 @@
-# Versions and release consumption / 版本与发布
+<a id="versions-and-release-consumption--版本与发布"></a>
 
-The single source of the library version is `project(Mira VERSION ...)` in
-[CMakeLists.txt](../CMakeLists.txt). CMake generates `mira/core/version.hpp`,
-the installed package version and each compiled module's version from it.
-Do not maintain a second current-version number in documentation or CI paths.
+# 版本与发布
 
-库版本只在根目录 CMake 中定义；头文件、安装包和编译模块均从它生成。
-本文集中维护消费方式与兼容规则，README 不重复保存版本号或源码包哈希。
-[CHANGELOG](../CHANGELOG.md) 中的版本标题保留发布与开发历史。
+根目录 [CMakeLists.txt](../CMakeLists.txt) 的 `project(Mira VERSION ...)` 是库版本的唯一定义。CMake 据此生成 `mira/core/version.hpp`、安装包版本及各编译模块的版本。文档和 CI 路径不另存当前版本号，README 不重复记录源码包哈希。[版本记录](../CHANGELOG.md) 保留历史发布与开发里程碑。
 
-## Compatibility
+<a id="compatibility"></a>
 
-Mira follows semantic versioning for source compatibility: breaking public API
-changes increment the major version. Installed CMake packages use
-`SameMajorVersion`; `EXACT` requests require an exact version. Rebuild all
-consumers when changing SDKs: this policy does not promise a stable binary ABI.
-Historical pre-stable releases used minor-version compatibility instead.
+## 兼容性
 
-### ABI policy (decision, 2026-10-25)
+Mira 按语义化版本维护源码兼容性：破坏公开 API 的变更须升主版本。已安装的 CMake 包使用 `SameMajorVersion`，`EXACT` 要求版本完全一致。稳定版之前的历史版本按次版本判断兼容性。协议版本、依赖锁定值和编译器要求各自独立，不随库版本号一同变更。
 
-Mira promises source compatibility within a major version, and explicitly
-does **not** promise binary compatibility across any release — including
-patch releases. This is a deliberate policy choice, not an omission, and it
-follows the same line as Abseil and fmt, the closest peers among modern
-C++ libraries:
+<a id="abi-policy-decision-2026-10-25"></a>
 
-- Most of Mira's public surface is templates, header-only modules, and
-  inline functions, compiled into the consumer. There is no stable binary
-  boundary to promise across such a surface: coroutine frame layouts,
-  template instantiations, and inline bodies change with the headers.
-- The compiled modules are shipped as static libraries, so consumers
-  relink on every SDK change anyway; a binary-compatibility promise
-  would buy distributors nothing and constrain the headers severely.
-- What consumers must do: pin a release tag plus its SHA256 (see below)
-  and rebuild from source on every SDK change. `SameMajorVersion` guards
-  the source-level contract, not the binary one.
+### ABI 策略（2026-10-25 决议）
 
-What would be required to ever promise an ABI: a versioned inline
-namespace, a stable C-ABI surface for the compiled modules, and an
-ABI-compliance check in CI. That is explicitly out of scope until a
-major-version boundary forces the question; do not read this section as
-a roadmap item.
+**同一主版本承诺源码兼容，不承诺任何两个版本间的二进制兼容，包括补丁版本。** 使用方须锁定标签和 SHA256，每次更换 SDK 都从源码重新构建。`SameMajorVersion` 只检查源码层面的兼容性。
 
-Protocol versions, dependency pins and compiler requirements are separate from
-the library version. They must not be changed during a library version bump.
+这一取舍与 Abseil、fmt 类似。模板、仅头文件模块和内联函数在使用方编译，协程帧布局、模板实例和内联实现都可能随头文件改变。编译模块以静态库交付，更换 SDK 本就需要重新链接，强求 ABI 稳定只会限制头文件演进。
 
-## Choosing and pinning a release
+若将来承诺 ABI，还须引入带版本号的内联命名空间、为编译模块提供稳定的 C ABI，并在 CI 检查 ABI 兼容性。主版本变更前不考虑该议题，这不是路线图承诺。
 
-Use the [published Releases](https://github.com/dqsjqian/Mira/releases) to select
-a tag, its source archive and its SHA256 checksum. Pin that selection in your
-application's dependency lock file; do not use a moving `main` or `latest` URL
-as a reproducible build input. Read the README and API at the selected tag.
+<a id="choosing-and-pinning-a-release"></a>
 
-The archive checksum lives in the Release's `SHA256SUMS` asset and release
-notes. Keeping it outside the source archive avoids a self-referential checksum
-and duplicate pins across translated READMEs.
+## 选择并锁定版本
 
-For an application that defines `my_app`, set `MIRA_SOURCE_URL` and
-`MIRA_SOURCE_SHA256` from its lock file before including this CMake fragment:
+从 [Releases](https://github.com/dqsjqian/Mira/releases) 选择标签、源码包和 SHA256，写入应用的依赖锁文件。按对应标签阅读 README 与 API，不用会变化的 `main` 或 `latest` 地址做可复现构建。校验值见发布附件 `SHA256SUMS` 和发布说明；放在包外可避免自引用，也无需在多语言 README 中重复维护。
+
+**直接构建源码**：假设应用已定义 `my_app`，先从锁文件设置 `MIRA_SOURCE_URL` 和 `MIRA_SOURCE_SHA256`：
 
 ```cmake
 include(FetchContent)
@@ -74,30 +43,21 @@ FetchContent_MakeAvailable(Mira)
 target_link_libraries(my_app PRIVATE Mira::transport Mira::http)
 ```
 
-Alternatively, verify and extract the archive outside CMake, then use
-`add_subdirectory(vendor/Mira)`. Installed SDK consumers keep their desired
-version in the application's same dependency lock file:
+也可在 CMake 外校验并解压源码包，再用 `add_subdirectory(vendor/Mira)`。
+
+**使用已安装的 SDK**：同样从应用锁文件读取所需版本：
 
 ```cmake
 find_package(Mira ${MIRA_REQUIRED_VERSION} EXACT REQUIRED COMPONENTS core transport http)
 target_link_libraries(my_app PRIVATE Mira::transport Mira::http)
 ```
 
-## Release verification
+<a id="release-verification"></a>
 
-Prepare version and changelog changes, compile the installed SDK consumer, and
-push the candidate commit. Check every CI job and review warnings. Code, build
-configuration and verification-tool changes require a successful run for that
-candidate before tagging and publishing. A follow-up changing only Markdown
-may reuse that passing run: verify the complete diff contains only Markdown
-files and record both the tested commit and the release commit in the notes.
+## 发布验证
 
-Package the tagged source tree, attach the archive and `SHA256SUMS`, then
-download and verify both. Release notes link the successful CI run and describe
-remaining validation limits. A historical run does not certify later code or
-build changes.
+1. 更新版本和变更记录，编译使用已安装 SDK 的独立项目，再推送候选提交。逐项检查 CI 作业及警告。
+2. 代码、构建配置或验证工具有变化时，必须等该候选提交的 CI 通过再打标签、发布。后续若只改 Markdown，可复用先前的通过结果，但须核实完整差异仅含 Markdown 文件，并在发布说明同时记录实测提交和发布提交。
+3. 按标签打包源码，上传源码包和 `SHA256SUMS`，重新下载两者并校验。发布说明须链接成功的 CI 运行并写明验证边界。历史结果不能证明后续代码或构建改动有效。
 
-For redistribution, review [third-party notices](../THIRD_PARTY_NOTICES.md).
-The source archive does not bundle external dependency implementations. Binary
-packages that include them must retain their applicable licenses and notices,
-including embedded components; Mira's MIT license does not replace those terms.
+再分发前请核对[第三方许可](../THIRD_PARTY_NOTICES.md)。源码包不捆绑外部依赖的实现。二进制包若包含这些实现，须保留相应许可证和声明，包括嵌入组件；Mira 的 MIT 许可不能替代它们。

@@ -310,6 +310,14 @@ Task<void> loop_checks(EventLoop& loop, Server& server) {
     CHECK_VALUE(client);
     if (!client) co_return;
 
+    test::section("initial scheme must match the client even without request state");
+    {
+        const auto before = server.records.size();
+        auto result = co_await request_with_redirects(*client, "https", "a.test", server_port, get("/start"));
+        CHECK(!result && result.error() == Errc::invalid_argument);
+        CHECK(server.records.size() == before);
+        CHECK(client->active_and_idle() == 0);
+    }
     test::section("two-hop chain follows to the final body");
     {
         auto result = co_await request_with_redirects(*client, "http", "a.test", server_port, get("/start"));

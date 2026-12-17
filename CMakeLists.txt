@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Mira
-    VERSION 1.5.0
+    VERSION 1.6.0
     DESCRIPTION "Coroutine-native C++23 networking library — transport, protocols, and nothing else"
     LANGUAGES CXX
 )
@@ -207,6 +207,9 @@ if(MIRA_BUILD_EXAMPLES)
         add_executable(mira_${example} examples/${example}.cpp)
         target_link_libraries(mira_${example} PRIVATE Mira::transport Mira::warnings)
     endforeach()
+    add_executable(mira_fetch examples/fetch.cpp)
+    target_link_libraries(mira_fetch PRIVATE Mira::client Mira::warnings)
+
     add_executable(mira_http1_client examples/http1_client.cpp)
     target_link_libraries(mira_http1_client PRIVATE Mira::http Mira::transport Mira::warnings)
     add_executable(mira_sse_server examples/sse_server.cpp)
@@ -265,6 +268,10 @@ if(MIRA_BUILD_EXAMPLES)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci/check_sse_example.py
                     $<TARGET_FILE:mira_sse_server>)
             set_tests_properties(mira_sse_example PROPERTIES TIMEOUT 30)
+            add_test(NAME mira_fetch_example
+                COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/ci/check_fetch.py
+                    $<TARGET_FILE:mira_fetch> --example)
+            set_tests_properties(mira_fetch_example PROPERTIES TIMEOUT 60)
             add_test(NAME mira_client_server_examples
                 COMMAND ${Python3_EXECUTABLE}
                     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci/check_client_server_examples.py

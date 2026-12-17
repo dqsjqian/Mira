@@ -1,44 +1,31 @@
-# Dependency versions and reproducible builds
+<a id="dependency-versions-and-reproducible-builds"></a>
 
-Mira uses one [`dependencies.json`](../dependencies.json), the same layout as
-[Aria](https://github.com/dqsjqian/Aria). Each dependency has source fields, an
-optional requested `version`, and a generated `resolved` object. Sources are
-recorded once. A missing/empty version or `"latest"` means latest stable when
-first resolved or deliberately updated; normal builds reuse the persisted
-result. Commit this file to reproduce the selection in CI.
+# 依赖版本与可复现构建
 
-| Library | Policy | Locked | Used by |
+Mira 和 [Aria](https://github.com/dqsjqian/Aria) 使用相同格式的 [`dependencies.json`](../dependencies.json)。每项依赖只声明一次来源，可用 `version` 指定版本；工具将解析结果写入 `resolved`。版本缺省、为空或为 `"latest"` 时，仅在首次解析或主动更新时选择最新稳定版，日常构建复用已保存的结果。提交该文件，CI 才能复现同一选择。
+
+| 库 | 版本策略 | 锁定版本 | 用途 |
 | --- | --- | --- | --- |
-| OpenSSL | latest | 4.1.0 | TLS, DNSSEC, WebSocket, QUIC |
+| OpenSSL | latest | 4.1.0 | TLS、DNSSEC、WebSocket、QUIC |
 | zlib | latest | 1.4 | WebSocket permessage-deflate |
-| nghttp2 | `1.71.0-mira.1` | [1.71.0-mira.1](https://github.com/dqsjqian/nghttp2/releases/tag/v1.71.0-mira.1) | HTTP/2 messaging and CONNECT tunnels |
-| nghttp3 | `1.19.0-mira.1` | [1.19.0-mira.1](https://github.com/dqsjqian/nghttp3/releases/tag/v1.19.0-mira.1) | HTTP/3 messaging and CONNECT tunnels |
-| ngtcp2 | latest | [1.26.0](https://github.com/ngtcp2/ngtcp2/releases/tag/v1.26.0) | QUIC transport and OpenSSL adapter |
+| nghttp2 | `1.71.0-mira.1` | [1.71.0-mira.1](https://github.com/dqsjqian/nghttp2/releases/tag/v1.71.0-mira.1) | HTTP/2 报文与 CONNECT 隧道 |
+| nghttp3 | `1.19.0-mira.1` | [1.19.0-mira.1](https://github.com/dqsjqian/nghttp3/releases/tag/v1.19.0-mira.1) | HTTP/3 报文与 CONNECT 隧道 |
+| ngtcp2 | latest | [1.26.0](https://github.com/ngtcp2/ngtcp2/releases/tag/v1.26.0) | QUIC 传输与 OpenSSL 适配器 |
 
-The forks carry a fixed version because automatic selection deliberately
-ignores downstream `-mira.N` tags. Move them explicitly after publishing a new
-fork release (see [CONNECT 204](#connect-204)).
+自动选择会跳过下游的 `-mira.N` 标签，维护分支因此固定版本。发布新版本后须显式更新，原因见 [CONNECT 204](#connect-204)。
 
-## CLI and selection
+<a id="cli-and-selection"></a>
 
-Dependency resolution, source verification and shared artifact storage use
-[ForgeDeps](https://github.com/dqsjqian/ForgeDeps). Library builders and patches
-are supplied by the separately versioned
-[ForgeRecipes](https://github.com/dqsjqian/ForgeRecipes) package; Mira keeps only
-its module selection in `scripts/dependency_config.py`. Install the pinned
-versions with Python 3.14+ in the environment used to build:
+## 命令行与版本选择
+
+[ForgeDeps](https://github.com/dqsjqian/ForgeDeps) 负责解析依赖、校验源码和共享构建产物。独立发版的 [ForgeRecipes](https://github.com/dqsjqian/ForgeRecipes) 提供各库的构建脚本与补丁。Mira 只在 `scripts/dependency_config.py` 中选择模块。在构建环境用 Python 3.14+ 安装锁定版本：
 
 ```sh
 python -m pip install -r requirements-build.txt
 python -m forgedeps init /path/to/shared-dependencies
 ```
 
-`scripts/build.py` does this on first use when the running interpreter lacks the
-pins. It passes its own interpreter to CMake; with direct CMake invocation,
-select one using `-DFORGEDEPS_PYTHON_EXECUTABLE=/path/to/python` when necessary.
-The optional `FORGEDEPS_CMAKE_DIR` points at the package's CMake directory; it
-is normally located with `python -m forgedeps cmake-dir`. The optional
-authenticated `gh` CLI can supply GitHub API access.
+当前解释器缺少锁定版本时，`scripts/build.py` 首次运行会自动安装并将解释器传给 CMake。直接运行 CMake 时可用 `-DFORGEDEPS_PYTHON_EXECUTABLE=/path/to/python` 指定解释器。`FORGEDEPS_CMAKE_DIR` 可指定包的 CMake 目录，通常由 `python -m forgedeps cmake-dir` 定位。也可用已授权的 `gh` 访问 GitHub API。
 
 ```sh
 python3 scripts/dependencies.py update --file dependencies.json
@@ -48,121 +35,64 @@ python3 scripts/dependencies.py resolve --file dependencies.json --offline
 python3 scripts/build.py deps
 ```
 
-An invocation-specific version overrides an explicit declaration. A declaration
-with a fixed version is restored by the next resolution without that override.
-If the declaration uses the default/latest policy, ordinary resolution keeps a
-previous command-line selection until another explicit request or update.
-`--only` limits writes to selected entries; include every override in that list
-when combining the two arguments.
+- 本次指定的版本优先于文件声明。若文件固定版本，下次不带覆盖参数解析时恢复声明值；若用默认或 latest 策略，常规解析会保留上次命令行选择，直到再次明确指定或更新。
+- `--only` 限制写入范围，与版本覆盖合用时须列出所有覆盖项。所有选中项原子更新，记录完整 GitHub 提交号和下载内容的 SHA256。
+- `request_hash` 绑定来源字段与版本策略，任一变化都会使旧结果失效。不要手改 `resolved`。更新成功后仍须按下文验证兼容性。
 
-Resolution is atomic across the selected entries. It records complete GitHub
-commits and SHA256 values for downloads. The result's `request_hash` binds the
-source fields and requested policy; editing either invalidates the old result.
-Editing `resolved` by hand is unsupported. A successful update still requires
-the compatibility testing described below.
+<a id="cmake-integration"></a>
 
-## CMake integration
+## CMake 集成
 
-CMake prepares only the dependencies of enabled modules, with the actual
-compiler, configuration and ABI flags. ForgeDeps builds each library once into
-the registered shared workspace; the same compiler, SDK, architecture,
-configuration and ABI flags select the same artifact across consumers. The
-build directory contains `forgedeps-environment.json`, not a merged third-party
-prefix. `FORGEDEPS_HOME` selects another initialized workspace explicitly.
+CMake 只为已启用模块准备依赖，并沿用实际编译器、构建配置和 ABI 参数。ForgeDeps 将各库构建到已注册的共享工作区；不同项目的编译器、SDK、架构、配置和 ABI 参数均相同时复用同一产物。构建目录记录 `forgedeps-environment.json`，不合并第三方安装前缀。可用 `FORGEDEPS_HOME` 切换到另一个已初始化的工作区。
 
-OpenSSL is part of the locked dependency graph; an arbitrary `OPENSSL_ROOT_DIR`
-cannot replace that library. A host OpenSSL executable may still be used as an
-independent certificate-generation or interoperability tool.
+OpenSSL 在依赖图中已锁定，不能任意用 `OPENSSL_ROOT_DIR` 替换；宿主机的 OpenSSL 可执行文件仍可独立用于生成证书或互操作测试。
 
-| Option | Meaning |
+| 选项 | 含义 |
 | --- | --- |
-| `MIRA_DEP_<NAME>_VERSION` | Version request for `OPENSSL`, `ZLIB`, `NGHTTP2`, `NGHTTP3` or `NGTCP2` |
-| `MIRA_PIN_<NAME>_SOURCE_DIR` | Trusted local source tree for that library (snapshotted and content-hashed, not verified against the lock) |
-| `MIRA_DEPENDENCIES_FILE` | Another complete dependency file (empty: Mira's `dependencies.json`) |
-| `MIRA_DEPENDENCIES_OFFLINE` | Require locked metadata and cached downloads (`FORGEDEPS_OFFLINE=1` is equivalent) |
-| `MIRA_DEPENDENCIES_CONFIGURATION` | Dependency configuration; selects one for multi-config generators (default Release) |
-| `FORGEDEPS_PYTHON_EXECUTABLE` / `FORGEDEPS_CMAKE_DIR` / `FORGEDEPS_HOME` | Tooling interpreter, bridge directory and shared workspace |
+| `MIRA_DEP_<NAME>_VERSION` | 指定 `OPENSSL`、`ZLIB`、`NGHTTP2`、`NGHTTP3` 或 `NGTCP2` 的版本 |
+| `MIRA_PIN_<NAME>_SOURCE_DIR` | 可信本地源码树；创建快照并计算内容哈希，不与锁文件核验 |
+| `MIRA_DEPENDENCIES_FILE` | 另一个完整的依赖文件；留空使用 Mira 的 `dependencies.json` |
+| `MIRA_DEPENDENCIES_OFFLINE` | 强制使用已锁定的元数据和下载缓存，等同于 `FORGEDEPS_OFFLINE=1` |
+| `MIRA_DEPENDENCIES_CONFIGURATION` | 依赖构建配置；多配置生成器须选其一，默认 Release |
+| `FORGEDEPS_PYTHON_EXECUTABLE` / `FORGEDEPS_CMAKE_DIR` / `FORGEDEPS_HOME` | 工具解释器、桥接目录和共享工作区 |
 
 ```sh
 cmake -S . -B build/custom -DMIRA_ENABLE_HTTP3=ON -DMIRA_DEP_OPENSSL_VERSION=4.0.3
 ```
 
-Overrides and missing results are resolved to an ignored build-directory
-`mira-dependencies.json`, leaving the source file unchanged. The effective file
-binds the complete source-file fingerprint; updating source requirements or
-results invalidates older build selections. Clear a cached version option,
-for example `-DMIRA_DEP_OPENSSL_VERSION=`, to return to project policy and
-results. Use the updater to persist a shared selection instead of editing
-build caches. `MIRA_DEPENDENCY_CONFIGURATION` is accepted as a deprecated
-spelling of `MIRA_DEPENDENCIES_CONFIGURATION`.
+覆盖项和缺失的解析结果写入构建目录下未纳入版本控制的 `mira-dependencies.json`，不改源码树。该文件绑定原依赖文件的完整指纹；原始要求或解析结果变化，旧选择即失效。清空缓存选项（如 `-DMIRA_DEP_OPENSSL_VERSION=`）可恢复项目策略与结果。团队共享的选择应由更新工具写入，不要改构建缓存。旧拼法 `MIRA_DEPENDENCY_CONFIGURATION` 仍可用，但已弃用，请改用 `MIRA_DEPENDENCIES_CONFIGURATION`。
 
-## Leased sessions and CI
+<a id="leased-sessions-and-ci"></a>
 
-The build runner holds artifact leases across configuration, compilation and
-tests. Raw CI commands use `scripts/ci/dependency_session.py`; it discovers
-receipts from build directories and reruns configuration while holding the
-selected generations. To protect a separate build/install invocation against
-concurrent package replacement, run it with:
+## 产物租约与 CI
+
+构建脚本在配置、编译和测试期间持有产物租约。直接执行 CI 命令时，`scripts/ci/dependency_session.py` 从构建目录查找产物记录，在持有所选代次租约时重新配置。单独构建或安装时，用下述方式防止并发替换依赖包：
 
 ```sh
 python -m forgedeps run --environment build/custom/forgedeps-environment.json -- cmake --build build/custom
 ```
 
-The independent HTTP/3 curl is also a shared artifact, built with the exact
-protocol artifact references from the consumer's environment:
+独立的 HTTP/3 curl 也是共享产物，构建时精确引用使用方环境中的协议库：
 
 ```sh
 python scripts/ci/build_interop_curl.py --environment build/protocols/forgedeps-environment.json
 ```
 
-Its executable path is recorded in `build/interop-curl/binary.txt`; its own
-`environment.json` retains all transitive generations for leased test commands.
+可执行文件路径记录在 `build/interop-curl/binary.txt`；curl 自身的 `environment.json` 保留所有传递依赖的代次，供持有租约的测试命令使用。
 
 ## CONNECT 204
 
-As checked on 2026-11-30, upstream nghttp2 v1.71.0 and nghttp3 v1.19.0,
-including their default branches, classify a 204 response as bodyless before
-applying CONNECT semantics. This rejects tunnel DATA after a successful
-CONNECT 204. [RFC 9110 section 9.3.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6)
-requires every successful CONNECT 2xx response to switch to tunnel mode and
-requires the recipient to ignore Content-Length in that response.
+2026-11-30 核对时，上游 nghttp2 v1.71.0 和 nghttp3 v1.19.0（含各自默认分支）先将 204 判为无正文响应，再处理 CONNECT 语义，导致成功的 CONNECT 204 之后的隧道 DATA 被拒绝。按 [RFC 9110 第 9.3.6 节](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.6)，任何成功的 CONNECT 2xx 响应都应切换到隧道模式，接收方必须忽略该响应的 Content-Length。
 
-The maintenance forks apply that rule before ordinary bodyless-response handling.
-Ordinary 204, HEAD and 304 retain their content restrictions; failed CONNECT
-responses retain normal Content-Length checks. The public headers expose
-`NGHTTP2_HAS_CONNECT_2XX_TUNNEL` and `NGHTTP3_HAS_CONNECT_2XX_TUNNEL` with value 1.
-Mira enables 204 tunnels only with the corresponding capability. Builds against
-upstream libraries without it return `not_supported` for CONNECT 204. Header and
-library files must come from the same installation.
+维护分支优先应用上述规则。普通 204、HEAD 和 304 的内容限制不变；失败的 CONNECT 响应仍须校验 Content-Length。Mira 保留线上真实状态码，并继续拒绝在发出的成功 CONNECT 响应中设置 Content-Length。
 
-The numeric library version and ABI remain compatible with the upstream base.
-Runtime version strings include `-mira.N` to identify the downstream build.
-Mira preserves the actual response status on the wire and continues to reject
-Content-Length on outgoing successful CONNECT responses.
+公开头文件分别定义值为 1 的 `NGHTTP2_HAS_CONNECT_2XX_TUNNEL` 和 `NGHTTP3_HAS_CONNECT_2XX_TUNNEL`。Mira 仅在对应能力存在时启用 204 隧道；使用缺少该能力的上游库构建时，CONNECT 204 返回 `not_supported`。头文件与库文件必须来自同一安装。数字版本与 ABI 兼容上游基线，运行时版本字符串含 `-mira.N`，便于识别下游构建。
 
-## Updating and verifying
+<a id="updating-and-verifying"></a>
 
-For any required third-party capability, first verify the latest upstream
-release. If a reproducible defect remains, follow the shared
-[maintenance policy](https://github.com/dqsjqian/ForgeDeps/blob/main/docs/DEPENDENCY-MAINTENANCE.md):
-maintain a focused fork with a failing-upstream regression, supported-platform
-CI, immutable releases and a documented upstream synchronization path.
+## 更新与验证
 
-Each fork's `MIRA.md` describes its stable upstream base and release process:
-every `v<upstream>-mira.N` tag carries the downstream commits on top of that
-upstream tag, and the fork's `main` follows upstream development. Its source
-archive contains the committed source, exact recursive submodules, license files
-and a `MIRA-SOURCE.json` provenance manifest. GitHub's generated source archives
-omit submodule contents, so use the published `.tar.xz` asset.
-
-Before changing a pin, run the fork's library regressions and archive CI, then
-verify Mira's H2/H3 CONNECT matrix, normal HTTP traffic, runtime drivers and
-independent aioquic interoperation. The CONNECT matrix includes 200, 201 and 204,
-bidirectional WebSocket DATA, half-close, cancellation, backpressure and status
-preservation. The independent peer check requires 204 support in CI.
-
-Update the ForgeRecipes default and this lock together.
-`scripts/ci/test_protocol_deps.py` checks that every fixed recipe version and
-archive hash matches `dependencies.json`. Retain immutable published tags and
-archive hashes. When an upstream stable release passes these regressions,
-review replacing the downstream patch.
+1. 先用上游最新发行版验证所需能力。若缺陷仍可复现，按[共同维护策略](https://github.com/dqsjqian/ForgeDeps/blob/main/docs/DEPENDENCY-MAINTENANCE.md)维护最小改动的分支：提供上游无法通过的回归用例、受支持平台的 CI、不可变发行版和明确的上游同步流程。
+2. 各分支的 `MIRA.md` 说明稳定基线与发布流程。`v<upstream>-mira.N` 在对应上游标签上叠加下游提交，`main` 跟随上游开发。使用发布附件 `.tar.xz`，其中含已提交源码、精确版本的递归子模块、许可证及 `MIRA-SOURCE.json` 来源清单。GitHub 自动生成的源码包不含子模块内容。
+3. 改锁定版本前，先跑维护分支的库回归和归档 CI，再验证 Mira 的 H2/H3 CONNECT 矩阵、常规 HTTP 流量、运行时驱动及与独立 aioquic 的互操作。矩阵覆盖 200、201、204、双向 WebSocket DATA、半关闭、取消、背压和状态码保留。CI 的独立对端检查必须支持 204。
+4. 同步更新 ForgeRecipes 默认值和本仓锁文件。`scripts/ci/test_protocol_deps.py` 核对每个固定配方版本及归档哈希与 `dependencies.json` 一致。不得改动已发布标签及归档哈希。上游稳定版通过这些回归后，再评估是否撤掉下游补丁。

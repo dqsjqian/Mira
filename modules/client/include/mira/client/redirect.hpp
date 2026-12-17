@@ -410,7 +410,7 @@ template<class Client>
     if (request.target.empty() || request.target.front() != '/' || !detail::valid_target_chars(request.target))
         co_return fail(Errc::invalid_argument);
     if constexpr (requires { Client::scheme(); }) {
-        if (options.state && Client::scheme() != scheme) co_return fail(Errc::invalid_argument);
+        if (Client::scheme() != scheme) co_return fail(Errc::invalid_argument);
     } else if (options.state) co_return fail(Errc::not_supported);
     const auto version = request.version;
     const auto method_token = request.method_token;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mira/client/fetch.hpp"
 #include "mira/client/session.hpp"
 #include "mira/transport/dial.hpp"
 
@@ -91,6 +92,23 @@ public:
                                                     OperationOptions io = {}) {
         return acquire_impl(state_, std::move(host), port, std::move(io));
     }
+    /// One bounded GET. Never follows redirects or retries; 3xx/4xx/5xx are responses.
+    [[nodiscard]] Task<Result<BufferedResponse>> get(std::string url, FetchOptions options = {})
+        requires requires { Factory::scheme; } {
+        return request(FetchRequest{.url = std::move(url)}, std::move(options));
+    }
+    /// Send an owned request and collect its body up to the configured byte limit.
+    [[nodiscard]] Task<Result<BufferedResponse>> request(FetchRequest input, FetchOptions options = {})
+        requires requires { Factory::scheme; } {
+        return detail::buffer_response(acquirer(), scheme(), std::move(input), std::move(options));
+    }
+    /// Deliver each nonempty slice once. Await an async sink before reading more.
+    /// Previously delivered bytes cannot be rolled back on cancellation or failure.
+    template<ResponseSink Sink>
+    [[nodiscard]] Task<Result<http::Response>> stream(FetchRequest input, Sink sink, FetchOptions options = {})
+        requires requires { Factory::scheme; } {
+        return detail::stream_response(acquirer(), scheme(), std::move(input), std::move(sink), std::move(options));
+    }
     void close() noexcept {
         if (!state_) return;
         state_->closed = true;
@@ -119,6 +137,12 @@ public:
     }
 private:
     explicit BasicClient(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    // Capture the pool before the lazy task is returned. Never retain a pointer to this client.
+    auto acquirer() const {
+        return [state = state_](std::string host, std::uint16_t port, OperationOptions io) {
+            return acquire_impl(state, std::move(host), port, std::move(io));
+        };
+    }
     static Result<std::string> normalize_host(std::string host) {
         if (host.empty() || host.size() > 253) return fail(Errc::invalid_argument);
         if (host.find(':') != std::string::npos) {

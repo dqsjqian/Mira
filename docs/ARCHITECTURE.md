@@ -1,107 +1,73 @@
-# Mira architecture
+<a id="mira-architecture"></a>
 
-## What this library is
+# Mira 架构
 
-An independent, coroutine-native C++23 networking library: a transport core,
-and protocols that ride on it. HTTP is one protocol family, not the purpose.
+<a id="what-this-library-is"></a>
 
-This document describes its source revision. Version policy and release
-consumption live in the [shared release guide](RELEASES.md). Verification
-evidence applies only to the revision and configuration explicitly recorded.
+## 库的定位
 
-### Design mandate (2026-09-23, updated 2026-09-28)
+Mira 是独立的 C++23 协程网络库，由传输核心和构建在其上的协议组成。HTTP 只是其中一个协议族。本文描述所在修订版；版本政策和接入方式见[发布指南](RELEASES.md)。验证结论只适用于明示的修订版和配置。
 
-- Design from networking requirements, not cpp-httplib feature parity or an
-  existing consumer's API. Neither cpp-httplib nor a host framework constrains
-  the public interface. Breaking source changes follow the major-version policy
-  in the release guide.
-- C++23 is the minimum baseline. The build requires C++23 and `Result<T>`
-  aliases `std::expected<T, Error>` directly. C++20 compatibility is removed;
-  each target toolchain still needs explicit validation.
-- Prioritize explicit ownership, structured task lifetimes, cancellation and
-  deadlines, bounded buffering/backpressure, composable transports/protocols,
-  and consistent cross-platform semantics. These are acceptance criteria to
-  implement and verify, not claims that the current code already meets them.
-- Evaluate correctness, API usability, performance and resource bounds through
-  executable tests, interoperability checks and reproducible benchmarks.
-  Existing libraries are comparison evidence, not the specification.
-- The library is public and released: hash-pinned source archives ship as
-  release assets for every version, and downstream consumers (Aria, AriaAgent,
-  AriaRead) pin those archives rather than vendoring or submoduling.
+<a id="design-mandate-2026-09-23-updated-2026-09-28"></a>
 
-## Acceptance criteria, not a completeness score
+### 设计原则（2026-09-23，2026-09-28 更新）
 
-The existence of a type or a passing integration test is not evidence that its
-lifetime, concurrency and resource contracts are complete. Current foundations
-and remaining acceptance work must be described separately.
+- 以网络需求而非 cpp-httplib 功能清单或某个使用方的接口为准。宿主框架不约束公开接口；破坏源码兼容性的改动遵循发布指南的主版本规则。
+- 最低要求为 C++23，`Result<T>` 直接别名到 `std::expected<T, Error>`。不再兼容 C++20，各目标工具链仍须单独验证。
+- 明确所有权和结构化任务生命周期，支持取消、截止时间、有界缓冲、背压以及传输与协议组合。跨平台语义一致是验收目标，不表示代码已满足全部要求。
+- 用可执行测试、互操作检查和可复现基准验证正确性、易用性、性能与资源上限。其他库仅作对比，不是规范。
+- 每个公开发行版都提供带哈希的源码包。Aria、AriaAgent、AriaRead 等下游锁定这些包，不直接复制源码或使用子模块。
 
-| Concern | Current foundation | Remaining acceptance work |
+<a id="acceptance-criteria-not-a-completeness-score"></a>
+
+## 验收条件与已知边界
+
+类型存在或集成测试通过，不等于生命周期、并发与资源契约全部成立。
+
+| 领域 | 已实现或实测 | 仍需验证或明确的限制 |
 |---|---|---|
-| Execution and ownership | Lazy, move-only `Task` with constant-stack inline-completion loops and single-threaded `TaskScope`; reliable continuation posting separate from bounded application admission; `LoopGroup` owns independent thread-affine loops and bounded root tasks | Continued cross-layer join/drain validation; attached sockets cannot migrate between workers; loop destruction during dispatch is refused |
-| Cancellation and deadlines | `OperationOptions` on core/TCP/HTTP operations; TLS owns independent loop timers for each application request without rearming wire I/O; `BoundedStream` exposes cancellation support; registration is rolled back on allocation failure | Maintain runtime evidence for backend-specific completion races; a cancelled IOCP read may lose bytes, so that connection cannot be resumed; `stop()` is a stop-pumping request, not I/O cancellation |
-| Transport and composition | Completion-shaped TCP/UDP/local streams; `DatagramTransport` conformance assertions; bounded family-interleaved `tcp::dial`; separately composed HTTP/HTTPS client pools and grace-draining TCP serving | Maintain backend-specific teardown evidence; DNS is bounded system getaddrinfo, not independent asynchronous A/AAAA resolution |
-| Protocols and data flow | HTTP/1.1 parser, serializer and connection loop; buffered and streaming request bodies (`RequestBodyReader`), chunked trailers, connection-loop drain guarantees; request- and response-parser fuzzing in CI; curl interop exercised out-of-process against the example servers — HTTP/1.1 against the file server, real-nghttp2 HTTP/2 (prior knowledge, including concurrent streams) against `examples/h2_prior_knowledge_server`, native-QUIC HTTP/3 (ngtcp2 + nghttp3) against `examples/h3_server`; HTTP/1 `Expect: 100-continue` and duplex early responses; SOCKS5 against curl and independent Python peers; DoH against curl and Python peers; MQTT 3.1.1/5.0 against an independent Python broker and mosquitto | Protocol conformance evidence, slow-consumer backpressure bounds and bounded aggregate memory measurements |
-| Security and robustness | Duplex TLS with terminal cancellation, bounded parsers, shared accounting budgets, HTTP/WS/SOCKS/DNS/MQTT fuzzing, opt-in validated QUIC paths, explicit replay-safe raw-QUIC early data and HTTP/3 0-RTT with SETTINGS-bound ticket domains and automatic 425 for unsafe early requests | No complete anti-replay or process-RSS guarantee; longer exhaustion tests and physical-device TLS evidence remain open |
-| Engineering evidence | Desktop CI, compression-inclusive Autobahn reports, sanitizer suites, Windows MSVC independent HTTP/3 curl and Retry checks, MinGW H2/H3 runtime tests, native Windows Release runs on MSVC VS2026 and UCRT64 MinGW GCC 16 (base and full protocol suites, 2026-10-26); revision-specific results in the [audit record](AUDIT-2026-09-30.md) | iOS lacks signed device evidence; Android devices and multi-host/WAN remain unverified; local soak results apply only to their recorded snapshots; no stable ABI promise |
+| 执行与所有权 | 惰性、只移动的 `Task` 支持常量栈内联完成循环；单线程 `TaskScope`；可靠续体投递与有界应用准入分离；`LoopGroup` 拥有绑定各自线程的独立事件循环和有界根任务 | 持续验证跨层汇合与排空；已绑定套接字不能跨工作线程迁移；分发期间拒绝销毁循环 |
+| 取消与截止时间 | 核心、TCP 和 HTTP 接受 `OperationOptions`；TLS 为各应用请求独立计时，不重新发起底层 I/O；`BoundedStream` 表明可取消；分配失败时回滚注册 | 各后端的完成竞态须有运行证据；IOCP 读取消可能丢字节，连接不可复用；`stop()` 只停止驱动循环，不取消 I/O |
+| 传输与组合 | TCP、UDP 和本地流使用完成式接口；`DatagramTransport` 一致性断言；按地址族交错的有界 `tcp::dial`；独立组合的 HTTP/HTTPS 连接池和可优雅排空的 TCP 服务 | 各后端的销毁过程须单独验证；系统 DNS 路径使用有界 getaddrinfo，不是独立异步解析 A/AAAA |
+| 协议与数据流 | HTTP/1.1 解析、序列化和连接循环，缓冲或流式请求正文（`RequestBodyReader`）、分块尾部字段、连接排空、`Expect: 100-continue` 与双工提前响应；CI 对请求和响应解析器做模糊测试，另有下述互操作检查 | 协议一致性、慢消费方背压上限和总体内存上限仍须实测 |
+| 安全与健壮性 | 取消即终止的双工 TLS、有界解析、共享记账预算、HTTP/WS/SOCKS/DNS/MQTT 模糊测试、可选的已验证 QUIC 路径、显式可安全重放的原始 QUIC 早期数据、HTTP/3 0-RTT 票据域绑定 SETTINGS，不安全的早期请求自动返回 425 | 不保证完全防重放或进程 RSS 上限；仍缺更长的资源耗尽测试与真机 TLS 证据 |
+| 工程验证 | 桌面 CI、含压缩用例的 Autobahn 报告、Sanitizer 测试、Windows MSVC 独立 HTTP/3 curl 与 Retry、MinGW H2/H3 运行测试；2026-10-26 在 Windows 原生 MSVC VS2026 和 UCRT64 MinGW GCC 16 运行 Release 基础及全协议套件。逐版结果见[审计记录](AUDIT-2026-09-30.md) | 缺少 iOS 签名真机、Android 真机及跨主机/广域网证据；本地长稳测试只对应记录的快照；不承诺 ABI 稳定 |
 
-Rejecting ambiguous or malformed input is part of protocol correctness, not a
-substitute for the other contracts. The HTTP parser rejects conflicting
-`Content-Length`/`Transfer-Encoding`; parser limits do not establish bounded
-memory for every queue, task tree or complete connection. Such bounds need to
-be specified and measured end to end.
+进程外 curl 分别连接 HTTP/1.1 文件服务器、`examples/h2_prior_knowledge_server`（真实 nghttp2，先验模式，含并发流）和 `examples/h3_server`（原生 QUIC，ngtcp2 + nghttp3）。SOCKS5 与 DoH 使用 curl 和独立 Python 对端，MQTT 3.1.1/5.0 使用独立 Python 代理及 mosquitto。
 
-## The decision everything else follows from: completion, not readiness
+拒绝歧义或畸形输入是协议正确性的一部分。例如 HTTP 解析器拒绝冲突的 `Content-Length`/`Transfer-Encoding`，但解析器限额无法约束所有队列、任务树或整条连接的内存；必须端到端定义并测量这些上限。
 
-Mira targets macOS, Linux, Windows, iOS, and Android. Those platforms do
-not agree on what an asynchronous I/O API *is*:
+<a id="the-decision-everything-else-follows-from-completion-not-readiness"></a>
 
-| | Model | Shape |
+## 跨平台接口以完成为准，而非就绪
+
+| 后端 | 模型 | 语义 |
 |---|---|---|
-| kqueue (macOS, iOS, BSD) | **reactor** | "this handle is *ready*" — you then read |
-| epoll (Linux, Android) | **reactor** | same |
-| IOCP (Windows) | **proactor** | "your read has *completed*" — you submitted it earlier |
+| kqueue（macOS、iOS、BSD） | **reactor** | 句柄就绪后，调用方再读取 |
+| epoll（Linux、Android） | **reactor** | 同上 |
+| IOCP（Windows） | **proactor** | 先提交读取，完成后收到通知 |
 
-This forces a choice, and getting it backwards is how libraries end up with a
-first-class POSIX path and a Windows path nobody can reason about:
+IOCP 不回答句柄是否就绪，无法忠实模拟 `wait_readable(fd)`。完成式 `read(handle, buffer)` 则可直接映射到 IOCP 的提交与完成；在 POSIX 上先尝试系统调用，遇到 `EAGAIN` 再等待就绪并重试。取消、关闭与缓冲区生命周期须按后端分别处理。
 
-- A **readiness-shaped** public API (`wait_readable(fd)`) cannot be implemented
-  on IOCP without badly emulating it — IOCP never answers "is it ready?".
-- A **completion-shaped** public API (`read(handle, buffer)`) maps onto IOCP
-  submission/completion, and onto a reactor by trying the syscall, waiting for
-  readiness on `EAGAIN`, and retrying. Cancellation, close and buffer lifetime
-  still require explicit backend-specific handling.
-
-So **the public API is completion-shaped on every platform**, and readiness is
-an implementation detail of the POSIX backends. Future backends such as
-io_uring must satisfy the same ownership, cancellation and completion contract;
-matching the I/O shape alone does not establish substitutability.
+因此所有平台统一使用完成式接口。就绪通知是 POSIX 后端的实现细节。未来的 io_uring 等后端还须满足同一组所有权、取消与完成契约，接口外形一致不足以证明可替换。
 
 ```cpp
 std::size_t n = (co_await loop.read(handle, buffer)).value();   // all platforms
 ```
 
-Readiness is still exposed, but fenced: `wait_readable` / `wait_writable` exist
-behind `#if MIRA_HAS_READINESS_API` for embedding a descriptor owned by
-another library. Code that calls them does not compile on Windows — the honest
-outcome, and better than an emulation whose semantics quietly differ.
+为接入其他库持有的描述符，`#if MIRA_HAS_READINESS_API` 下仍提供 `wait_readable` / `wait_writable`。调用它们的代码在 Windows 上不能编译，避免以悄然改变语义的方式模拟就绪。
 
-## HTTP/1.1 as the first protocol exercise
+<a id="http11-as-the-first-protocol-exercise"></a>
 
-HTTP/1.1 is a concrete way to exercise incremental parsing, short transfers,
-connection reuse and bounded request handling over the transport core. It is
-not the product boundary, and another library's HTTP feature list is not the
-acceptance plan.
+## 从 HTTP/1.1 验证传输核心
 
-RFC 9110 supplies shared HTTP semantics; RFC 9112 defines HTTP/1.1 framing.
-HTTP/2 and HTTP/3 are phase-one requirements. Their optional nghttp2 and
-nghttp3/ngtcp2 engines define separate framing, multiplexing, flow-control and
-transport needs. HTTP/1.1 connection/body framing is not a generic HTTP contract.
-Engine round trips do not complete phase-one acceptance: transport scheduling,
-independent interoperability, platform execution and resource validation remain
-explicit gates. TLS tests are composition evidence, not a reason to postpone
-core lifetime and backpressure work.
+HTTP/1.1 用于验证增量解析、部分读写、连接复用与有界请求处理，不限定产品范围。共享 HTTP 语义遵循 RFC 9110，HTTP/1.1 分帧遵循 RFC 9112。HTTP/1.1 的连接和正文分帧不是通用 HTTP 契约。
 
-## Layering
+HTTP/2、HTTP/3 同属第一阶段要求，可选的 nghttp2 与 nghttp3/ngtcp2 引擎各有分帧、多路复用、流控和传输需求。引擎往返测试不能替代传输调度、独立互操作、目标平台执行与资源验证。TLS 测试证明的是组合能力，不能据此推迟核心生命周期和背压工作。
+
+<a id="layering"></a>
+
+## 分层
 
 ```
 composition       client / client_tls          application drivers
@@ -118,60 +84,35 @@ core       EventLoop · Buffer · Task · TaskScope · Executor · LoopGroup
 backend                kqueue · epoll · IOCP
 ```
 
-This diagram describes runtime composition, not concrete header dependencies.
-HTTP/1 and TLS use core stream concepts and do not depend on TCP. Shared HTTP
-fields live in `Mira::http_common`, which also exports core-only session scheduling;
-H3 does not require H2.
-`Mira::socks` and `Mira::mqtt` depend on core only and run over any bounded
-stream (TCP, TLS, local); `Mira::dns` adds `Mira::http` for the DoH mapping.
-`Mira::client` is a separate composition target linking HTTP, SOCKS5 and transport;
-`Mira::client_tls` adds TLS only with `MIRA_ENABLE_TLS=ON`. Installed components
-are `client` / `client_tls`; a base client consumer does not discover OpenSSL.
-Stream protocols must not assume datagrams are byte streams: a protocol only
-composes with a transport whose semantics it needs.
+上图表示运行时组合，不是头文件依赖图。
 
-Four dependency invariants are checked by `scripts/ci/check_layering.py`.
-These static checks do not prove lifetime safety or runtime substitutability:
+- HTTP/1 和 TLS 使用核心流概念，不依赖 TCP。`Mira::http_common` 共享 HTTP 字段，并导出只依赖核心的会话调度；H3 不依赖 H2。
+- `Mira::socks` 和 `Mira::mqtt` 只依赖核心，可运行在 TCP、TLS、本地流等任意有界流上。`Mira::dns` 为 DoH 映射额外引入 `Mira::http`。
+- `Mira::client` 独立组合 HTTP、SOCKS5 和传输层；仅在 `MIRA_ENABLE_TLS=ON` 时由 `Mira::client_tls` 加入 TLS。安装组件名为 `client` / `client_tls`，基础客户端不会查找 OpenSSL。`get`、`request` 和 `stream` 都复用现有连接池与会话，使用方式见[客户端指南](CLIENT.md)。
+- 协议只能组合具备所需语义的传输，不能把数据报当作字节流。
 
-1. **Dependencies point downwards only.** `core` must not include transport or
-   protocol headers; transport must not include protocol headers. Reaching *up*
-   a layer is precisely the move that makes a library unable to grow a second
-   protocol later.
-2. **No host framework dependency.** Mira never includes `aria/…`. Hosts
-   integrate through the executor and stream seams, so the library stays usable
-   standalone.
-3. **Platform detection has exactly one home.** Only `platform.hpp` may test
-   `_WIN32`, `__linux__`, `__APPLE__` and friends; everything else asks it via
-   `MIRA_*`. Scattered `#ifdef _WIN32` is how "supports Windows" decays
-   into "compiles on Windows".
-4. **Protocols are platform-agnostic.** A protocol module may not include OS
-   headers. The moment a parser knows what a socket is, it can no longer be
-   tested over an in-memory pipe or run over TLS.
+`scripts/ci/check_layering.py` 持续检查四项规则，防止逐个引入头文件造成耦合。静态检查不能证明生命周期安全或运行时可替换性。
 
-The scripts exist because every one of these failure modes is *gradual*. Nobody
-decides to weld the socket loop to the parser — it happens one include at a
-time, and by the time it hurts, the fix is a rewrite.
+1. **依赖只向下**：`core` 不包含传输或协议头文件，传输层不包含协议头文件。
+2. **不依赖宿主框架**：Mira 不包含 `aria/…`。宿主通过执行器和流接口接入，库本身可独立使用。
+3. **平台检测集中**：只有 `platform.hpp` 能检查 `_WIN32`、`__linux__`、`__APPLE__` 等宏。其他位置通过 `MIRA_*` 查询，不散布 `#ifdef _WIN32`。
+4. **协议与平台无关**：协议模块不得包含操作系统头文件，解析器才能在内存管道中测试并运行于 TLS 之上。
 
-### TCP and UDP are transport, not "more protocols"
+<a id="tcp-and-udp-are-transport-not-more-protocols"></a>
 
-TCP and UDP belong to the transport layer, not a checklist of HTTP features.
-TCP supplies stream connections. UDP supplies message-preserving datagrams
-(`transport::udp::Socket`: completion-shaped send/receive with cancellation
-and deadlines, truncation reported rather than silently clipped); the wire
-contract those sockets model is named — `transport::DatagramTransport`
-(`mira/transport/datagram.hpp`) — so UDP-based protocols such as QUIC
-constrain against the concept, never against the concrete socket, and a
-deterministic in-memory transport can satisfy the same seam. DNS is another
-example of a protocol that may use datagrams; its requirements must not be
-imposed on the TCP API or treated as existing functionality.
+### TCP 与 UDP 属于传输层
 
-## Core seams
+TCP 提供流连接。UDP 保留消息边界：`transport::udp::Socket` 提供可取消、带截止时间的完成式收发，报告截断而非静默裁剪。`transport::DatagramTransport`（`mira/transport/datagram.hpp`）定义数据报契约；QUIC 等协议约束此概念，而非具体套接字。确定性的内存传输也可实现该接口。DNS 同样可用数据报，但其需求不能强加给 TCP，也不能据此推断已有相应实现。
 
-The executor and stream concepts live in `modules/core`. They establish useful
-composition seams but do not yet express the full lifetime, cancellation,
-thread-affinity and backpressure contracts below.
+<a id="core-seams"></a>
 
-### `Executor` — who resumes a coroutine
+## 核心接口
+
+`modules/core` 提供执行器和流概念。仅满足概念还不能表达下文全部生命周期、取消、线程归属和背压契约。
+
+<a id="executor--who-resumes-a-coroutine"></a>
+
+### `Executor`：谁恢复协程
 
 ```cpp
 template<typename E>
@@ -180,34 +121,17 @@ concept Executor = requires(E& executor, detail::PostedResumption&& work) {
 };
 ```
 
-The concept checks the actual resumption closure, not merely a function pointer.
-`post` is the reliable, unbounded control/continuation channel; saturation of an
-application queue must never discard a coroutine resumption. `EventLoop` is
-single-threaded except for `post()`, `try_post()` and `stop()`. An operation's
-stop token may be requested cross-thread; its cancellation is delivered on the
-loop thread. `stop()` itself only stops pumping. `schedule_on` changes
-continuation scheduling, not ownership or thread safety of loop objects.
+概念检查实际的恢复闭包，而非仅检查函数指针。`post` 是可靠、无界的控制与续体通道，应用队列满时也不得丢弃恢复请求。除 `post()`、`try_post()` 和 `stop()` 外，`EventLoop` 限单线程使用。操作的停止令牌可从其他线程请求，取消在循环线程交付。`stop()` 仅停止驱动循环。`schedule_on` 只改变续体调度，不改变循环对象的所有权和线程安全性。
 
-`try_post` and `BoundedExecutor` provide a separate application admission gate,
-returning `would_block` on saturation. `BoundedExecutor` deliberately is not an
-`Executor`. Its queued-slot and caller-declared cost reservations end before
-invocation, so they do not cover asynchronous work created by callbacks.
+`try_post` 和 `BoundedExecutor` 单独控制应用准入，饱和时返回 `would_block`。`BoundedExecutor` 刻意不满足 `Executor`。队列槽和调用方声明的成本预留在调用前释放，不覆盖回调创建的异步工作。
 
-`LoopGroup` creates/drives/destroys one independent loop per worker. Its quota
-covers queued and unfinished root tasks; accepted factories survive their task
-frames, while captured references remain borrowed. Tasks cooperate with the
-worker stop token and remain on that worker; attached sockets, especially IOCP
-associations, cannot move between workers. Stop closes admission; join drains
-before threads exit. Uncooperative tasks can block shutdown. This is not several
-threads pumping one `EventLoop`.
+`LoopGroup` 的每个工作线程独立创建、驱动和销毁自己的循环，而非多线程共驱一个 `EventLoop`。配额覆盖排队中和未完成的根任务。已接纳的工厂比任务帧活得更久，但捕获的引用仍是借用。任务须配合工作线程的停止令牌，且不迁移；已绑定的套接字尤其是 IOCP 关联也不能跨线程迁移。停止时关闭准入，汇合时先排空再退出线程。不配合的任务可能阻塞关闭。
 
-`ResourceBudget` is thread-safe shared accounting with RAII reservations and
-limit/used/peak/rejected observations. It can account selected connection slots,
-HTTP input, TLS buffers, H2 queues or QUIC reservations, not all allocations,
-third-party internals or RSS. These independently read counters are not a
-transactional snapshot or a memory-publication mechanism.
+`ResourceBudget` 提供线程安全的共享记账、RAII 预留，以及限额、已用、峰值、拒绝次数等观测值。可统计选定的连接槽、HTTP 输入、TLS 缓冲、H2 队列或 QUIC 预留，不覆盖全部分配、第三方内部状态或 RSS。计数器独立读取，不构成事务快照，也不能用来发布内存变更。
 
-### `AsyncStream` — what a protocol reads and writes
+<a id="asyncstream--what-a-protocol-reads-and-writes"></a>
+
+### `AsyncStream`：协议读写什么
 
 ```cpp
 template <typename S>
@@ -216,994 +140,365 @@ concept AsyncReadStream = requires(S& s, std::span<std::byte> d) {
 };
 ```
 
-Short-transfer semantics match the underlying I/O. Protocol code depends on a
-stream contract rather than a concrete socket type; TCP, TLS and in-memory
-streams exercise this seam. POSIX filesystem Unix-domain sockets also
-implement this contract; Windows reports not_supported. Richer operations can be composed
-on the minimal contract; the existing `write_all` helper is tested with a
-non-socket `MemoryStream`.
+协议依赖允许部分读写的流契约，不依赖具体套接字。TCP、TLS、内存流和 POSIX 文件系统路径上的 Unix 域套接字均可实现；Windows 对后者报告 not_supported。可在最小接口上组合更丰富的操作，如 `write_all` 已用非套接字的 `MemoryStream` 测试。
 
-`BoundedStream` refines this concept for streams that additionally accept an
-`OperationOptions`. It is a refinement rather than an extension of
-`AsyncStream` because the options parameter is defaulted, so every existing
-one-argument call and every existing implementer stays valid. The split exists
-because cancellation cannot be composed from the outside: only the layer that
-waits can stop waiting, so a wrapper cannot supply the capability on behalf of
-a stream that lacks it. Handing a budget to a stream that cannot honour it is
-therefore a compile error, not a deadline that silently does nothing.
+`BoundedStream` 在 `AsyncStream` 之上要求接受 `OperationOptions`。参数有默认值，既有单参数调用与原有实现仍有效。只有实际等待的那一层能停止等待，外部包装器无法凭空为流添加取消能力。向不支持时限的流传入预算会在编译时报错，不会让截止时间静默失效。
 
-An asynchronous byte stream is not the same as a streamed HTTP body. A
-handler chooses the delivery shape: a `std::span<const std::byte>` third
-parameter gets the buffered body byte-for-byte as before, while any other
-callable receives a `RequestBodyReader` and pulls slices while it runs —
-chunked trailers included, the connection loop draining what the handler
-left unread (or dropping the connection when the drain fails). HTTP/1 client
-uploads and H2/H3 outputs now also have incremental backpressure. These local
-contracts do not bound all caller buffers, third-party state or aggregate RSS;
-end-to-end slow-consumer and lifetime evidence remains configuration-specific.
+异步字节流和流式 HTTP 正文是两回事。处理器第三个参数为 `std::span<const std::byte>` 时仍按原样接收缓冲正文；其他可调用对象接收 `RequestBodyReader`，边运行边拉取分片和分块尾部字段。连接循环排空未读数据，失败则断开。HTTP/1 客户端上传及 H2/H3 输出也支持增量背压，但不约束全部调用方缓冲、第三方状态或总 RSS；慢消费方和生命周期的端到端结论仍依赖实测配置。
 
-### `Task` — lazy execution and inline completion
+<a id="task--lazy-execution-and-inline-completion"></a>
 
-Awaiting a lazy `Task<T>` starts its body on the calling thread. If the body
-completes inline, `await_suspend` returns `false` and the awaiting coroutine
-continues without a nested continuation resume. Repeated inline completions
-therefore use constant native stack for a fixed await nesting depth, including
-GCC Debug builds that do not turn symmetric transfer into a tail call.
-This bounds stack growth across loop iterations, not arbitrary recursive nesting.
+### `Task`：惰性执行与内联完成
 
-An atomic completion handshake handles a task that completes on another thread
-before `await_suspend` finishes. If completion happens later, final suspension
-transfers to the awaiting continuation. This synchronization does not make
-`TaskScope`, event loops or attached I/O objects safe for concurrent use.
-Regression tests cover long inline loops, exceptions, external suspension and
-cross-thread completion races.
+等待惰性 `Task<T>` 时，任务体在调用线程启动。若内联完成，`await_suspend` 返回 `false`，等待它的协程直接继续，不嵌套恢复续体。固定等待嵌套深度下，反复内联完成只用常量大小的原生栈，包括不把对称转移优化成尾调用的 GCC Debug 构建。此保证只覆盖循环迭代，不覆盖任意递归深度。
 
-### `TaskScope` — implemented single-threaded child ownership
+若另一线程在 `await_suspend` 结束前完成任务，双方通过原子握手同步；若更晚完成，最终挂起时转移到等待方的续体。这不意味着 `TaskScope`、事件循环或绑定的 I/O 对象可并发使用。回归覆盖长内联循环、异常、外部挂起与跨线程完成竞态。
 
-`TaskScope` in `Mira/core/task_scope.hpp` owns child tasks, not their borrowed
-resources. It is neither copyable nor movable. Scope operations, child completion
-and stop callbacks must all execute on the same thread; the type is not a
-cross-thread scheduler or a complete server-launch facility.
+<a id="taskscope--implemented-single-threaded-child-ownership"></a>
 
-- `spawn(Task<void>)` accepts an unstarted, nonempty task, takes ownership and
-  starts it immediately. Empty input throws `std::invalid_argument`; spawn after
-  join has been requested throws `std::logic_error`. Completed child frames are
-  reclaimed promptly instead of accumulating until scope destruction.
-- `join()` can be called only once. The call immediately closes spawn intake,
-  even though the returned `Task<void>` is lazy and has not yet been awaited.
-  Drive that task to completion: join waits for every child and its frame cleanup.
-  A second join throws `std::logic_error`.
-- The first observed child exception is retained and requests cooperative stop.
-  Join rethrows it only after every child has finished and released its frame;
-  siblings are not abandoned when the first child fails. `Result` failures are
-  values, not exceptions: a `Task<void>` adapter must handle them explicitly,
-  for example by throwing `std::system_error`.
-- `get_stop_token()` / `request_stop()` expose a `std::stop_token` signal.
-  Children may inspect it or register callbacks, but pending I/O is not
-  automatically cancelled and there is no deadline propagation. Requesting stop
-  does not close spawn intake or replace join. Callback reentrancy can complete
-  the last child and resume the join continuation synchronously.
-- An untouched empty scope (neither spawn nor join used) may be destroyed.
-  Every other scope must finish joining before destruction, even if all children
-  completed synchronously and `pending() == 0`. Join that rethrows after cleanup
-  still satisfies this requirement. Early scope destruction terminates; so does
-  destroying a join task while it is waiting. Discarding an unstarted join still
-  leaves the scope unjoined and causes termination at scope destruction.
-  This fail-fast policy prevents silent release of child frames still referenced
-  by I/O; it is not automatic asynchronous cleanup in a destructor.
+### `TaskScope`：单线程管理子任务
 
-Keep borrowed streams, buffers, coroutine-lambda closures and other child state
-alive through join; normally keep the associated loop alive longer as well.
-Do not destroy the parent task while it awaits join. Prefer free-function
-coroutines for examples so a temporary lambda cannot leave a dangling closure.
-Do not use `sync_get()` for real asynchronous I/O or a join that may suspend:
-it terminates rather than tear down a frame the loop may still reference.
-Awaiting an empty or consumed `Task<T>` throws `std::logic_error` — there is no
-frame to abandon, so that case stays recoverable.
+`Mira/core/task_scope.hpp` 的 `TaskScope` 拥有子任务，不拥有它们借用的资源。它不可复制、不可移动。作用域操作、子任务完成和停止回调都须在同一线程执行；它不是跨线程调度器，也不是完整的服务启动设施。
 
-`EventLoop::yield()` uses an already-due timer rather than disposable posted
-work. It counts as outstanding work, resumes on the next loop pump and is also
-resumed by loop shutdown, allowing a waiting scope join to finish. Its public
-return type is still `Task<void>`: shutdown's internal cancellation result is
-not returned to the caller. Resumption does not authorize more work on a
-shut-down loop, and `stop()` itself remains a stop-pumping request, not I/O
-cancellation.
+- `spawn(Task<void>)` 接管尚未启动的非空任务并立即启动。传空任务抛出 `std::invalid_argument`，请求汇合后再启动则抛出 `std::logic_error`。子任务完成即回收帧，不等作用域析构。
+- `join()` 只能调用一次，一经调用立即停止接纳新任务，即使返回的惰性 `Task<void>` 尚未被等待。须驱动该任务直到所有子任务完成并清理帧。第二次汇合抛出 `std::logic_error`。
+- 记录首个观察到的子任务异常并请求协作停止，不丢弃兄弟任务。所有子任务结束且帧释放后，汇合才重新抛出该异常。`Result` 失败是值，不是异常；`Task<void>` 适配器须显式处理，例如抛出 `std::system_error`。
+- `get_stop_token()` / `request_stop()` 暴露 `std::stop_token` 信号。子任务可检查令牌或注册回调，但不会自动取消在途 I/O 或传播截止时间。请求停止不关闭准入，也不替代汇合。回调重入可能同步完成最后一个子任务并恢复汇合续体。
+- 只有从未启动子任务也从未汇合的空作用域可直接销毁。其他情况必须先完成汇合，即使子任务全部同步结束且 `pending() == 0`。清理后重新抛出异常也算完成汇合。提前销毁作用域、销毁等待中的汇合任务都会终止进程；丢弃尚未启动的汇合任务则在作用域析构时终止。这是为了避免静默释放仍被 I/O 引用的子任务帧，不是析构时自动异步清理。
 
-### Required lifetime and resource contracts
+借用的流、缓冲区、协程 lambda 闭包及其他子任务状态须存活到汇合结束，关联循环通常还要活得更久。不要销毁正在等待汇合的父任务。示例宜用自由函数协程，防止临时 lambda 留下悬空闭包。真实异步 I/O 或可能挂起的汇合不能用 `sync_get()`：为避免拆掉循环仍可能引用的帧，它会终止进程。等待空或已消费的 `Task<T>` 则只抛出可恢复的 `std::logic_error`，因为没有帧会被遗弃。
 
-These are broader design/acceptance requirements, beyond the scope foundation:
+`EventLoop::yield()` 使用已到期的计时器，而非可丢弃的投递任务。它计入未完成工作，在下次驱动循环或关闭循环时恢复，使等待中的汇合可以结束。公开返回类型仍为 `Task<void>`，不暴露关闭时内部的取消结果。恢复不代表能向已关闭循环继续提交工作。`stop()` 仍只要求停止驱动循环，不取消 I/O。
 
-- **Structured concurrency:** child operations belong to an explicit scope.
-  Callers must explicitly stop when needed and join/drain before leaving that
-  scope or releasing borrowed resources. `TaskScope` provides owned spawn/join
-  and fail-fast misuse detection, not implicit destructor-driven I/O cancellation;
-  silently detached work is not a default.
-- **Ownership:** distinguish owned sockets, operation state and coroutine
-  frames from borrowed streams and spans. Specify the destruction order of
-  task, stream and loop, and which objects must survive kernel completion.
-- **Cancellation and deadlines:** a caller's stop token and absolute deadline
-  travel from `EventLoop` through TCP and TLS to the HTTP connection loop, each
-  operation resolving exactly once, with the precedence of the
-  close/completion/cancellation/timeout races fixed (see below). What composes
-  them for free is the deadline being absolute: no layer subtracts elapsed
-  time. Backend-specific runtime evidence must remain tied to the tested
-  revision; existing Windows CI does not certify every later working-tree edit.
-- **Backpressure:** bound outstanding operations, buffered bytes and work
-  queues; define whether reaching each limit suspends or rejects a producer.
-  Test slow peers and stalled consumers. A parser size limit or bounded TLS
-  BIO alone is not an end-to-end resource bound.
-- **Thread affinity:** identify each operation's owner executor and permitted
-  handoff points. Scheduling elsewhere must not leave callbacks able to resume
-  a destroyed task or access a loop-bound object from the wrong thread.
+<a id="required-lifetime-and-resource-contracts"></a>
 
-## Per-operation cancellation and deadlines
+### 生命周期与资源契约
 
-`OperationOptions` carries a `std::stop_token` and an **absolute**
-`steady_clock` deadline, by value, into every `core` operation:
+以下是超出作用域基础实现的设计与验收要求：
+
+- **结构化并发**：子操作归属显式作用域。按需请求停止，在离开作用域或释放借用资源前汇合并排空。`TaskScope` 管理启动、汇合并快速报告误用，不靠析构隐式取消 I/O，也不默认分离任务。
+- **所有权**：区分持有的套接字、操作状态、协程帧和借用的流、区间视图。明确任务、流、循环的销毁顺序，以及哪些对象必须存活到内核完成操作。
+- **取消与截止时间**：从 `EventLoop` 经 TCP、TLS 到 HTTP 连接循环传递停止令牌和绝对截止时间，各操作只结算一次。关闭、完成、取消与超时的优先级见下文。绝对时间无需逐层扣除已用时间。后端证据须绑定实测版本，旧 Windows CI 不证明后续工作区修改正确。
+- **背压**：限制在途操作、缓冲字节与工作队列，说明达到各上限时是挂起还是拒绝生产者。实测慢对端与停滞的消费方。单个解析器大小限制或有界 TLS BIO 都不是端到端上限。
+- **线程归属**：明确操作所属执行器和可交接点。切换调度位置后，回调不能恢复已销毁任务，也不能从错误线程访问绑定循环的对象。
+
+<a id="per-operation-cancellation-and-deadlines"></a>
+
+## 单次操作的取消与截止时间
+
+`OperationOptions` 按值向每个 `core` 操作传递 `std::stop_token` 与基于 `steady_clock` 的**绝对截止时间**：
 
 ```cpp
 co_await loop.read(handle, buffer, {.deadline = Clock::now() + 5s});
 co_await loop.read(handle, buffer, {.stop = scope.get_stop_token()});
 ```
 
-The member order is part of the source contract, because designated
-initialisers must be written in declaration order. Pass-by-value is too: a
-reference bound to a `{...}` temporary dies at the end of the expression that
-creates the coroutine, which is before the coroutine first resumes. Copying
-also lets the stop state outlive the `TaskScope` that owned the `stop_source`,
-which an operation still winding down after a scope exits depends on.
+成员次序和按值传递都是源码契约。指定初始化器须按声明顺序书写；若以引用绑定 `{...}` 临时量，它会在创建协程的表达式结束时失效，早于协程首次恢复。复制也使停止状态能比持有 `stop_source` 的 `TaskScope` 活得更久，供作用域退出后仍在收尾的操作使用。
 
-The deadline is absolute rather than a duration so that an operation retrying
-internally — `EAGAIN`, `EINTR`, a partial readiness wake-up — cannot refresh
-its budget, which would let a slow peer hold it open indefinitely while every
-individual wait stayed under the limit.
+使用绝对时间可防止 `EAGAIN`、`EINTR` 或部分就绪唤醒引起的内部重试刷新预算，否则慢对端只要每次等待都不超时，就能无限占用连接。
 
-### Resolution rules
+<a id="resolution-rules"></a>
 
-| Situation | Outcome |
+### 结果判定
+
+| 情况 | 结果 |
 |---|---|
-| Token already stopped at submission | `Errc::cancelled`, nothing submitted |
-| Deadline already past at submission | `Errc::timed_out`, nothing submitted |
-| Both | `cancelled` — an explicit request outranks an elapsed budget |
-| Zero-length operation with either | The reason, not a 0-byte success it never performed |
-| Completion and deadline/cancel in the same `run_once` | The completion. It genuinely happened |
-| Repeated cancellation | Resolved once; the extra requests find nothing |
-| Loop shutdown with work suspended | Each operation's pinned reason, or `cancelled` |
+| 提交前令牌已停止 | `Errc::cancelled`，不提交 |
+| 提交前截止时间已过 | `Errc::timed_out`，不提交 |
+| 两者同时成立 | `cancelled`，显式请求优先于预算耗尽 |
+| 零长度操作遇到任一情况 | 返回相应原因，不虚报成功传输 0 字节 |
+| 同一轮 `run_once` 中完成与超时或取消相遇 | 已实际发生的完成优先 |
+| 重复取消 | 只结算一次，后续请求找不到该操作 |
+| 循环关闭时仍有挂起操作 | 各操作已锁定的原因，未锁定则为 `cancelled` |
 
-Options are evaluated before an operation's first syscall and again before each
-time it parks, but **not** between a readiness wake-up and the retry it
-enables. An earlier revision did check there, and it made a read that became
-ready in the same batch as its deadline report a timeout on POSIX while IOCP
-reported success for the same program — because a completion packet is dequeued
-before the timer queue is examined. Two backends disagreeing about one program
-is the failure this library exists to avoid.
+在首次系统调用前和每次挂起前检查选项，**不在就绪唤醒与对应重试之间检查**。旧版在此检查，导致同批次就绪与到期的读取在 POSIX 上超时、在 IOCP 上成功，因为后者先取出完成包，再检查计时器队列。
 
-### What cancellation does not do
+<a id="what-cancellation-does-not-do"></a>
 
-- **It does not roll back I/O that already happened.** Bytes already moved
-  stay moved.
-- **It does not undo a kernel `connect`.** Cancelling abandons the *wait*; the
-  socket is left in an indeterminate state and the caller must close it. The
-  loop never closes a handle it was lent.
-- **On IOCP it can lose bytes.** A cancelled or timed-out operation stays in
-  the table until its completion packet arrives, because until then the kernel
-  may still be writing into the OVERLAPPED, the AcceptEx address buffer and the
-  caller's buffer. The pinned reason is then delivered *even if the packet
-  reports success* — so a cancelled read whose buffer the kernel had already
-  filled discards those bytes, leaving a hole in the stream. **A cancelled read
-  or write ends that connection's usefulness on Windows; close it rather than
-  reuse it.** POSIX has no equivalent, because there the cancellation happens
-  before the syscall.
-- **`timed_out` may arrive later than the deadline on IOCP**, for the same
-  reason. Nothing asserts an upper bound on when.
-- **It is not `stop()`.** Stopping the loop asks it to return from `run()`; it
-  does not cancel anything.
+### 取消的限制
 
-### Threading
+- 不回滚已发生的 I/O。已经传输的字节不会撤回。
+- 不撤销内核 `connect`，只放弃等待。套接字状态不确定，调用方必须关闭；循环不会关闭借用的句柄。
+- **IOCP 可能丢字节。** 已取消或超时的操作须留在表中直至完成包抵达，此前内核仍可能写入 OVERLAPPED、AcceptEx 地址缓冲和调用方缓冲。即使完成包报告成功，也按已锁定的原因交付。读取消可能丢弃内核已写入的数据，使字节流不连续。**Windows 上取消读或写后须关闭连接，不可复用。** POSIX 在系统调用前取消，没有同样的问题。
+- 同理，IOCP 上的 `timed_out` 可能晚于截止时间才交付，没有返回时间上限。
+- `stop()` 只要求循环从 `run()` 返回，不取消任何操作。
 
-A stop may be *requested* from any thread; it is *delivered* on the loop
-thread. The callback records an operation id and nudges the loop, and does
-nothing else — a `std::stop_callback` built on an already-stopped token runs
-synchronously inside the `await_suspend` that registered it, where resuming the
-coroutine would re-enter its own suspension. The same indirection is what makes
-an off-thread request safe, and is why the callback holds an id rather than a
-pointer to an awaiter living in a coroutine frame.
+<a id="threading"></a>
 
-Local tests cover the loop thread and an off-thread request that is joined
-before the loop is pumped. Neither is a concurrency stress test, and no claim
-is made about racing a request against a resolution.
+### 线程规则
 
-### Composition through the stack
+任何线程均可请求停止，取消由循环线程交付。回调只记录操作 ID 并唤醒循环，不保存协程帧内等待器的指针。原因是：若令牌已停止，`std::stop_callback` 会在注册它的 `await_suspend` 内同步执行，直接恢复协程会重入自身挂起过程。这一间接机制也支持跨线程请求。
 
-`Socket::read_some` / `write_some`, `Listener::accept` and `connect` carry
-`OperationOptions` unchanged. TLS accepts the same absolute request budget but
-owns a separate event-loop deadline timer for each application operation.
-Ciphertext I/O does not inherit that request deadline: changing a request budget
-must not cancel and replay wire I/O, which could hide transferred bytes on IOCP.
-Expiry/cancellation permanently invalidates the TLS session, wakes the other
-direction and drains associated work before returning. The deadline is not
-refreshed across partial transfers, but kernel completion/drain may finish later
-than that time; it is not a hard return-time guarantee.
+本地测试覆盖循环线程发起请求，以及其他线程请求后先汇合再驱动循环。两者均非并发压力测试，不能证明请求与结果判定竞态下的行为。
 
-`tls::Stream` requires a `BoundedStream` underneath for the same reason: a TLS
-operation drives its transport an unbounded number of times, so a handshake
-over a transport that cannot be cut short is a hang waiting to happen. The
-requirement is stated in the type rather than in a comment.
+<a id="composition-through-the-stack"></a>
 
-`connect` keeps `OperationOptions` separate from `ConnectOptions`. The latter
-configures a socket and is meant to be reused; a stop token and an absolute
-deadline belong to one call, and storing them in a reusable struct produces a
-deadline that silently belongs to whichever call ran first.
+### 跨层传递
 
-### HTTP takes durations, not a deadline
+`Socket::read_some` / `write_some`、`Listener::accept` 和 `connect` 原样传递 `OperationOptions`。`connect` 将它与可复用的套接字配置 `ConnectOptions` 分开，避免后续调用误用首次调用的停止令牌或绝对截止时间。
 
-`ServerOptions::idle_timeout` bounds waiting *between* requests;
-`request_timeout` bounds one exchange from its first byte to its last response
-byte, handler included. `serve_connection` converts whichever applies into a
-fresh absolute deadline on every iteration, and re-converts when the first byte
-of a request arrives.
+TLS 接受同一绝对预算，但每项应用操作拥有独立的事件循环计时器。密文 I/O 不继承该请求的截止时间；修改预算时不能取消并重放底层 I/O，否则可能掩盖 IOCP 已传输的字节。超时或取消会永久作废 TLS 会话，唤醒另一方向，排空相关工作后再返回。部分传输不刷新时限，但内核完成与排空可能更晚，不保证硬性返回时间。
 
-A single deadline would have been simpler and wrong: it would cover the whole
-keep-alive connection, so the hundredth request would inherit whatever budget
-the first one left. Two windows also distinguish two different failures — a
-peer that says nothing from a peer that says it slowly.
+`tls::Stream` 在类型上要求底层满足 `BoundedStream`。一次 TLS 操作可能反复驱动传输，次数没有上限；底层等待无法中止会让握手无限挂起。
 
-Their outcomes deliberately differ. Idle expiry between requests returns
-**success**, because a quiet keep-alive connection being closed is how one
-normally ends; it is the same answer a polite close gets, and reporting it as
-an error would make every ordinary connection teardown look like a fault.
-Request expiry is `Errc::timed_out` and closes the connection.
+<a id="http-takes-durations-not-a-deadline"></a>
 
-No 408 is sent on expiry. Writing one requires the stream under the deadline
-that just elapsed, so announcing the timeout would need a second budget the
-caller never granted — and a response written outside the caller's budget is
-the thing these options exist to prevent.
+### HTTP 配置时长而非统一截止时间
 
-Both windows default to 60 seconds. An explicit zero disables a window;
-callers allowing larger or slower transfers should adjust the request timeout
-alongside `limits`. Message-size limits and time bounds constrain different
-resources and do not replace each other.
+`serve_connection` 每轮按当前时窗换算新的绝对截止时间，收到请求首字节时重新换算。不能给整条长连接设一个截止时间，否则后续请求只能继承第一个请求剩下的预算。
 
-## Current main-branch composition contracts
+| 时窗 | 覆盖范围 | 到期处理 |
+|---|---|---|
+| `ServerOptions::idle_timeout` | 两次请求之间的静默等待 | 正常关闭空闲长连接，与对端正常关闭一样返回成功 |
+| `request_timeout` | 从请求首字节到响应末字节，含处理器执行 | 返回 `Errc::timed_out` 并关闭连接 |
 
-### Dialing, streaming uploads and owned clients
+超时不发送 408：写响应需要第二份预算，调用方并未授权。两种时窗均默认 60 秒，显式设为零可单独关闭。放宽 `limits` 以适应大文件或慢速传输时，还应调整请求超时。报文大小和时限约束不同资源，不能相互替代。
 
-`tcp::dial` consumes a deduplicated endpoint list, preserving initial family
-preference and within-family order while interleaving IPv4/IPv6. Starts are
-staggered by `fallback_delay`; `max_attempts` and `max_parallel` bound work.
-A failure advances the next attempt immediately. One absolute budget covers
-resolution and attempts, and all losers are cancelled/joined before return,
-including closing late successful sockets. The resolver overload waits for
-bounded-worker system getaddrinfo first: it is not independent asynchronous
-A/AAAA DNS. Cancelling the wait cannot interrupt a system call already entered.
+<a id="current-main-branch-composition-contracts"></a>
 
-HTTP/1 `ClientConnection::begin` sends the head, `send_body` borrows one chunk
-until sent, and `finish` completes framing then reads the final response head.
-Content-length and chunked uploads do not collect the whole body; size/framing
-errors invalidate reuse. One absolute exchange budget covers upload and response
-without reset, so time spent in a producer consumes that budget. Prefer
-`source(OperationOptions)` and pass its options to asynchronous waits; legacy
-zero-argument sources must arrange their own cooperative cancellation. Server
-handlers can accept the extra OperationOptions argument or obtain it from
-`writer.operation_options()`. Arbitrary user code that ignores those options
-cannot be safely forced to stop. That trio is send-first: it reads nothing until
-the body is sent.
+## 主线组合契约
 
-`ClientConnection::exchange` is the duplex form. It writes the head, then pulls
-the body from a producer while a concurrent reader parses 1xx and final heads,
-so it needs a stream that allows one read and one write in flight (Mira TCP,
-TLS and local streams do). With `expect_continue` no body byte is written until
-`100 Continue`, a final response (`skipped`) or `continue_timeout`. A final
-response with status >= 300 or a closing connection mid-upload withholds the
-rest of the body (`interrupted`); an early 2xx that keeps the connection lets
-the upload finish (RFC 9112 section 9.5). An in-flight chunk write is never
-cancelled for an early response, because on TLS that would invalidate the
-session and lose the response; a peer that neither reads nor closes is bounded
-by the deadline or stop. Reader failure cancels the writer and producer failure
-cancels the reader; `skipped`/`interrupted` forbid reuse, and the response body
-is read after the upload. On the server, `serve_connection` answers
-`100-continue` eagerly for buffered handlers and on the first body read for
-streaming ones, closes rather than draining a refused body, and answers unknown
-expectations with 417. The client upload API does not emit request trailers and no business
-request is automatically retried.
+<a id="dialing-streaming-uploads-and-owned-clients"></a>
 
-`client::HttpClient` / `HttpsClient` own resolver/dial/pool composition above
-HTTP's transport-independent layer. Pools use normalized host/port origins,
-matching Host headers, bounded origins/connections and lazy idle expiry.
-Instances never share pools, even when sharing a fixed TLS factory; HTTPS
-negotiates HTTP/1.1 only, not implicit H2. One acquire budget covers DNS, TCP,
-TLS, upload and response. Sessions heap-pin connection state, including through
-lazy tasks. Body spans remain borrowed; started tasks must finish on the owning
-loop. Recycling requires a drained reusable response and no retained session
-tasks. Otherwise recycle fails; destruction discards, never silently returns a
-partially consumed connection to the pool. No background reads detect idle
-peer closure, and a failed reuse does not replay the request.
+### 拨号、流式上传与自管连接的客户端
 
-### QUIC paths, tickets and raw early data
+`tcp::dial` 接受去重后的端点列表，保留首选地址族和族内顺序，交错尝试 IPv4/IPv6。`fallback_delay` 错开启动时间，`max_attempts`、`max_parallel` 限制尝试次数与并发数。失败后立即推进下一次尝试。解析和连接共用一个绝对时限，返回前取消并汇合所有未胜出的任务，关闭迟到的成功套接字。解析器重载先等待有界工作线程执行系统 getaddrinfo，并非独立异步查询 A/AAAA；取消等待不能中断已进入的系统调用。
 
-`quic::Options::migration` defaults to `MigrationPolicy::fixed_peer`.
-`validated` opt-in enables ngtcp2 path validation for migration/NAT rebinding;
-matching a known CID alone never authorizes a new peer. Use path-aware
-`receive(Path, ...)`, `poll_datagram` and `close_datagram`. Clients use
-`initiate_migration`; `validated_path` and pending state expose progress.
-Applications keep both required paths alive during validation and send packets
-using the returned path. A fixed-local-socket adapter cannot magically move a
-socket to another local endpoint. Dispatcher peer bookkeeping advances with
-the validated path, while fixed-peer mode continues dropping changed sources.
+**先发后收**：HTTP/1 的 `ClientConnection::begin` 发送首部，`send_body` 每次借用一个分块直到发完，`finish` 完成分帧后读取最终响应首部。定长和分块上传都不收集整个正文，大小或分帧错误会使连接不可复用。上传与响应共用一个绝对时限，生产者耗时也计入其中。优先使用 `source(OperationOptions)` 并将选项传给异步等待；旧的无参数据源须自行配合取消。服务端处理器可接收额外的 `OperationOptions` 参数，或从 `writer.operation_options()` 获取。无法安全地强制停止忽略选项的用户代码。上述三步在正文发完前不读取响应。
 
-`SessionCache` is a bounded, single-threaded, in-memory ticket cache with
-entry/byte/per-ticket/lifetime limits, no disk export and cleansing on removal.
-Resumption and 0-RTT require an explicit `ca_file`: the cache key includes a
-SHA-256 fingerprint of the actual loaded store, covering certificate AUX trust
-and rejection attributes plus CRLs. It does not re-read a path separately from
-OpenSSL loading, avoiding a hash/load race. Replacing trust material at the same
-path therefore cannot resume an old trust domain. An empty `ca_file` selects
-system trust, whose lazy directory/provider sources cannot be fully snapshotted;
-no tickets are stored or resumed, and a fresh authenticated handshake is required.
-A loaded connection retains its trust snapshot; file edits do not revoke it.
-`ServerContext` explicitly shares a server ticket domain with immutable
-certificate, ALPN, scope and limits. Normal `open_stream` / `write` do not send
-early data. Raw QUIC 0-RTT additionally requires `EarlyDataPolicy::replay_safe`,
-a compatible cached ticket and explicit `open_early_stream` / `write_early`.
-Applications inspect `early_data_status` and own the replay-safety decision;
-rejected data is never replayed automatically at the QUIC layer. This provides
-no anti-replay guarantee by default; explicit replay-store scope is described
-below. A server engine reports `accepted` once TLS accepted
-early data, the 0-RTT read key is installed and the 1-RTT write key exists; it
-may then open streams for 0.5-RTT responses, still bounded by ngtcp2's
-anti-amplification limit. `Options::early_data_context` is opaque application
-compatibility state that a `ServerContext` pins, so engines sharing a ticket
-domain must carry an identical value. Retry tokens also are not guaranteed
-single-use or replay-proof.
+**双工交换**：`ClientConnection::exchange` 先写首部，再从生产者拉取正文，同时解析 1xx 及最终响应首部。底层须允许一次读与一次写同时在途，Mira 的 TCP、TLS 和本地流均满足。
+
+- 启用 `expect_continue` 后，在收到 `100 Continue`、最终响应（`skipped`）或达到 `continue_timeout` 前不发正文。上传中收到状态码 ≥ 300 的最终响应或遇到连接即将关闭时，停止发送剩余正文（`interrupted`）；提前收到仍保持连接的 2xx 则继续上传（RFC 9112 第 9.5 节）。
+- 提前响应不会取消正在写入的分块，否则 TLS 会话将失效并丢失响应。对端既不读也不关闭时，由截止时间或停止请求限制等待。读失败会取消写，生产者失败会取消读。`skipped` / `interrupted` 都禁止复用连接，响应正文在上传结束后读取。
+- `serve_connection` 对缓冲式处理器立即回应 `100-continue`，对流式处理器在首次读正文时回应。拒收正文时关闭连接而非排空，未知期望返回 417。客户端上传不发送请求尾部字段，也不自动重试业务请求。
+
+**连接池**：`client::HttpClient` / `HttpsClient` 在不依赖具体传输的 HTTP 层之上管理解析、拨号与连接池。按归一化主机和端口区分源，匹配 Host 首部，限制源与连接数量，按需清理空闲过期项。即使共用固定 TLS 工厂，实例间也不共享池。HTTPS 只协商 HTTP/1.1，不隐式切换 H2。
+
+从获取连接开始，DNS、TCP、TLS、上传及响应共用一个预算。会话把连接状态固定在堆上，惰性任务也能维持它的生命周期。正文视图仍是借用，已启动任务必须在所属循环结束。响应可复用、已排空且没有仍被持有的会话任务时才能回收；否则回收失败，析构时丢弃连接，绝不把未读完的连接默默放回池。没有后台读取来探测空闲对端关闭，复用失败也不重放请求。
+
+<a id="quic-paths-tickets-and-raw-early-data"></a>
+
+### QUIC 路径、票据与原始早期数据
+
+`quic::Options::migration` 默认 `MigrationPolicy::fixed_peer`，丢弃来源变化的包。显式选 `validated` 后，ngtcp2 对迁移和 NAT 重绑定验证路径。仅匹配已知 CID 不足以授权新对端。请用带路径的 `receive(Path, ...)`、`poll_datagram`、`close_datagram`。客户端通过 `initiate_migration` 发起迁移，用 `validated_path` 和待定状态观察进展。应用须在验证期间维持所需的两条路径，按返回的路径发包。固定本地套接字的适配器不能将套接字迁到另一端点。分发器随已验证路径更新对端记录。
+
+`SessionCache` 是单线程内存票据缓存，限制条目数、总字节、单票据大小和寿命，不导出到磁盘，移除时清除敏感内容。恢复会话和 0-RTT 须显式提供 `ca_file`。缓存键包含实际加载的信任库 SHA-256 指纹，覆盖证书 AUX 信任、拒绝属性和 CRL。不在 OpenSSL 加载之外另读路径，避免哈希与加载竞态。同路径替换信任材料不能恢复旧信任域。`ca_file` 为空时使用系统信任，其延迟加载的目录和提供方无法完整快照，因此不保存或恢复票据，必须重新完成认证握手。已加载连接保留原信任快照，修改文件不会撤销它。
+
+`ServerContext` 显式共享证书、ALPN、作用域和限额均不可变的服务端票据域。常规 `open_stream` / `write` 不发送早期数据。原始 QUIC 0-RTT 还须设置 `EarlyDataPolicy::replay_safe`、持有兼容票据，并显式使用 `open_early_stream` / `write_early`。应用检查 `early_data_status` 并判断能否安全重放；QUIC 层绝不自动重放被拒数据。默认不保证防重放，显式防重放存储的边界见下节。Retry 令牌也不保证一次性或防重放。
+
+当 TLS 接受早期数据、0-RTT 读密钥已安装且 1-RTT 写密钥可用时，服务端引擎报告 `accepted`，可开流发送 0.5-RTT 响应，但仍受 ngtcp2 防放大上限约束。`Options::early_data_context` 是由 `ServerContext` 固定的不透明应用兼容性状态，同一票据域内的引擎必须取值相同。
 
 ### HTTP/3 0-RTT
 
-Both ends opt in with `EarlyDataPolicy::replay_safe`. RFC 9114 section 7.2.4.2
-lets a client either remember the server's SETTINGS or use defaults; the Mira
-client remembers nothing and sends early requests under default SETTINGS
-(QPACK dynamic table capacity 0, no extended CONNECT), which any compliant
-server accepts. The server side is where compatibility must be decided: it may
-accept 0-RTT only if SETTINGS a client remembered are still compatible. Mira
-therefore requires `early_data_context = http3::early_data_context(limits)`
-before creating the `ServerContext`; every ticket that context issues was
-issued under identical SETTINGS, and `http3::Engine::create` / `make_server`
-refuse a server whose limits produce a different context. A ticket from another
-`ServerContext` cannot be decrypted, so drifted SETTINGS never meet old tickets.
+双方都须显式启用 `EarlyDataPolicy::replay_safe`。按 RFC 9114 第 7.2.4.2 节，客户端可记住服务端 SETTINGS 或使用默认值。Mira 客户端不记忆，早期请求使用所有合规服务端都能接受的默认值（QPACK 动态表容量 0，不启用扩展 CONNECT）。服务端只有在客户端可能记住的 SETTINGS 仍兼容时才能接受 0-RTT。
 
-A client holding a compatible ticket is `early_ready()` right after `create`:
-its control/QPACK streams are opened as 0-RTT streams and `request()` sends
-GET/HEAD/OPTIONS whole-body requests in 0-RTT. Other methods, streaming bodies
-and extended CONNECT return `not_supported` until `ready()`;
-`http3::Connection::request` instead drives the handshake (bounded by its
-`OperationOptions`) and sends them in 1-RTT, and `Connection::connect` returns
-before any datagram when 0-RTT is usable. If the server rejects early data,
-ngtcp2 discards every early stream and stream-ID allocation, and TLS
-guarantees the server processed none of it. The engine then rebuilds nghttp3
-under the server's real SETTINGS and resubmits the safe requests in order,
-which reproduces their stream IDs, so callers observe one normal response per
-request. This is the HTTP layer deciding to resend requests it restricted to
-safe methods, not the QUIC layer replaying opaque bytes.
+创建 `ServerContext` 前必须设置 `early_data_context = http3::early_data_context(limits)`，确保同一上下文只签发基于相同 SETTINGS 的票据。`http3::Engine::create` / `make_server` 会拒绝限额导出不同上下文的服务端。其他 `ServerContext` 的票据无法解密，因此旧票据不会搭配变化后的 SETTINGS。
 
-A server that accepted 0-RTT becomes `ready()` before handshake completion
-and answers in 0.5-RTT, so an accepted early request completes in one round
-trip; the tests count flights to prove it. Requests whose bidirectional stream
-carried 0-RTT data are surfaced with `Event::early_data`, and the application
-decides whether a safe-method request may run twice (RFC 8470: answer 425 if
-not). Early requests with unsafe methods, including extended CONNECT, are
-answered `425 Too Early` by the engine and never surfaced; their request body
-is consumed and discarded. With no explicit replay store, a captured early
-flight may be replayed within the ticket domain. `Options::replay_store` is
-bound to `ServerContext`; `MemoryReplayStore` implements bounded thread-safe
-atomic admission of authenticated ClientHello identities, rejecting duplicate,
-full, clock-rollback or storage-failure claims without evicting live records.
-All users of a ticket domain share the store. Cross-process/restart protection
-requires application-provided atomic durable storage and a common clock basis;
-do not restore old ticket keys with a fresh in-memory store. This is not
-business-transaction exactly-once or Retry token single-use enforcement.
+- **客户端**：持有兼容票据时，`create` 后立即 `early_ready()`，控制流和 QPACK 流以 0-RTT 打开。`request()` 以 0-RTT 发送正文完整的 GET、HEAD、OPTIONS。其他方法、流式正文和扩展 CONNECT 在 `ready()` 前返回 `not_supported`。`http3::Connection::request` 则会在 `OperationOptions` 限制内驱动握手，改用 1-RTT 发送。0-RTT 可用时，`Connection::connect` 在发送任何数据报前返回。
+- **服务端拒绝**：ngtcp2 丢弃所有早期流及分配的流 ID，TLS 保证服务端未处理这些数据。引擎按真实 SETTINGS 重建 nghttp3，依序重新提交安全请求，复现原流 ID，调用方每个请求只观察到一个正常响应。重发是 HTTP 层对限定安全方法作出的决定，不是 QUIC 层重放不透明字节。
+- **服务端接受**：握手完成前就进入 `ready()`，以 0.5-RTT 响应。测试通过统计收发轮次验证早期请求一次往返完成。双向流带过 0-RTT 数据的请求标为 `Event::early_data`，安全方法能否执行两次由应用决定，不能则按 RFC 8470 返回 425。不安全方法（含扩展 CONNECT）由引擎直接回复 `425 Too Early`，消费并丢弃正文，不交给应用。
+- **防重放**：没有显式存储时，捕获的早期报文可在票据域内重放。`Options::replay_store` 绑定 `ServerContext`，同域用户共享。`MemoryReplayStore` 对经认证的 ClientHello 身份执行有界、线程安全的原子准入；遇重复、容量已满、时钟回拨或存储失败即拒绝，不驱逐有效记录。跨进程或重启后防护须由应用提供原子持久存储和统一时钟基准，不能用全新内存存储恢复旧票据密钥。这不保证业务事务恰好一次，也不强制 Retry 令牌单次使用。
 
-### H2/H3 Extended CONNECT and WebSocket
+<a id="h2h3-extended-connect-and-websocket"></a>
 
-Set `Limits::enable_connect_protocol` explicitly. A client waits for actual
-peer `SETTINGS_ENABLE_CONNECT_PROTOCOL` before submitting `request_stream`
-with `:method=CONNECT`, `:protocol`, `:scheme`, `:authority` and `:path`.
-Servers accept using `respond_stream`. Successful 2xx, including 204, establishes
-a tunnel with the pinned maintenance forks. The libraries expose
-`NGHTTP2_HAS_CONNECT_2XX_TUNNEL` / `NGHTTP3_HAS_CONNECT_2XX_TUNNEL`; builds using
-upstream libraries without this capability still return `not_supported` for 204.
-Status codes are preserved. Ordinary CONNECT proxying is not implemented. Tunnel consumption returns flow-control credit; unread and
-retained output remain bounded. FIN and RESET stay distinct terminal states.
+### H2/H3 扩展 CONNECT 与 WebSocket
 
-`http2::ConnectStream<Driver>` / `http3::ConnectStream<Driver>` borrow accepted
-streams and stable engine/driver objects. Drivers supply
-`progress(OperationOptions)` / `flush(OperationOptions)` returning
-`Task<Result<void>>`, serialize connection I/O and honor budgets. Legacy drivers
-allow only one operation. The built-in `SessionDriver` owns independent read and
-write tasks (and QUIC expiry handling), enabling one read plus one write per
-adapter. Single-stream cancellation does not cancel shared wire I/O; consuming
-input only notifies output progress rather than waiting behind a blocked writer.
-Callers finish business tasks, stop and join the driver before destruction.
-All borrowed lifetimes remain explicit; do not mix direct body operations with
-adapter I/O. `finish` half-closes local output, while
-close/cancellation resets the stream. A connection-level driver failure can
-still affect other streams. Destruction during a pending operation aborts.
+显式设置 `Limits::enable_connect_protocol`。客户端须等到对端实际发送 `SETTINGS_ENABLE_CONNECT_PROTOCOL`，再用 `request_stream` 提交 `:method=CONNECT`、`:protocol`、`:scheme`、`:authority` 和 `:path`。服务端用 `respond_stream` 接受。锁定的维护分支对所有成功的 2xx（含 204）建立隧道并保留状态码。相应库导出 `NGHTTP2_HAS_CONNECT_2XX_TUNNEL` / `NGHTTP3_HAS_CONNECT_2XX_TUNNEL`；使用缺少该能力的上游库构建时，204 仍返回 `not_supported`。不实现普通 CONNECT 代理。消费隧道数据即归还流控额度，未读输入与保留输出均有界。FIN 和 RESET 是不同的终态。
 
-WebSocket `extended_connect_request`, `accept_extended_connect` and
-`validate_extended_connect` validate complete fields and negotiate subprotocols
-and optional permessage-deflate; lower-level field-only negotiation helpers
-also exist. After SETTINGS, accepted-stream and transport-security checks,
-pass the resulting `Negotiated` to `Connection::adopt_extended_connect`.
-No HTTP/1 Upgrade, nonce or accept-digest exchange runs on this path. These
-helpers do not perform network I/O or change the selected driver's concurrency
-contract. The default compression policy remains disabled.
+`http2::ConnectStream<Driver>` / `http3::ConnectStream<Driver>` 借用已接受的流以及位置稳定的引擎和驱动对象。驱动提供返回 `Task<Result<void>>` 的 `progress(OperationOptions)` / `flush(OperationOptions)`，串行化连接 I/O 并遵守预算。
 
-### SOCKS5, DNS/DoH and MQTT
+- 旧驱动只允许一个操作。内置 `SessionDriver` 拥有独立读写任务，并处理 QUIC 到期事件。每个适配器允许一读一写并发。取消单流不会取消共享的底层 I/O；消费输入仅通知输出推进，不排在阻塞写入之后等待。
+- 析构前须完成业务任务，停止并汇合驱动。借用对象的生命周期仍须显式管理，不得混用直接正文操作和适配器 I/O。`finish` 半关闭本地输出，关闭或取消则重置流。连接级驱动故障仍可波及其他流。操作未完成时销毁对象将中止进程。
 
-`Mira::socks` implements RFC 1928 CONNECT with RFC 1929 username/password over
-any bounded stream, for both the client and the proxy side. Every message is
-read at its exact length, so after a handshake the stream is positioned at the
-first tunnelled byte and TLS or HTTP can follow without a pushback buffer.
-Addresses are parsed and formatted strictly; non-success replies become typed
-errors. BIND exposes its two responses; UDP ASSOCIATE has strict unfragmented
-UDP framing. `client::Socks5UdpSession` owns the control/socket pair and requires
-an explicitly joined control monitor; control EOF closes the relay. It filters
-relay source addresses, never resolves target names locally, and rejects
-unsupported fragments. Relay authorization and general proxy serving remain
-application policy.
-`client::dial_via_socks5` composes `tcp::dial` and `socks::connect` under one
-deadline and sends domain targets unresolved, so no lookup for the target
-leaks outside the tunnel. Credentials are clear text per RFC 1929.
+WebSocket 的 `extended_connect_request`、`accept_extended_connect`、`validate_extended_connect` 校验完整字段，协商子协议和可选的 permessage-deflate。也有仅处理字段的底层协商工具。检查 SETTINGS、流已接受及传输安全后，将所得 `Negotiated` 传给 `Connection::adopt_extended_connect`。这一路径不做 HTTP/1 Upgrade、随机数或接受摘要交换。辅助函数不执行网络 I/O，也不改变所选驱动的并发契约。压缩默认关闭。
 
-`Mira::dns` is an RFC 1035 / RFC 6891 codec that treats every byte as hostile:
-compression pointers must point strictly backwards past the header, names stay
-within 255 wire bytes, record counts are checked against limits and against
-the bytes that could hold them before allocation, fixed RDATA sizes and
-trailing bytes are enforced. A, AAAA, CNAME/NS/PTR, MX, TXT, SOA and EDNS(0)
-(extended RCODE, RFC 8467 padding) are typed; other records round-trip as raw
-RDATA. Encoding never compresses. The RFC 8484 helpers map GET/POST in both
-directions with strict base64url, media-type and status checks and HTTP error
-mapping; `doh::query` runs one exchange over an HTTP/1 `ClientConnection`,
-including over TLS. `doh::query_multiplexed` maps a bounded H2/H3 client request
-contract to the same status/media-type/size/identity/Age validation without
-coupling either protocol engine. Queries use id 0 and responses must answer
-the question. `query_udp` / `query_tcp` separately implement asynchronous
-wire exchanges on dedicated borrowed transports with explicit deadlines;
-`query_with_tcp_fallback` composes a caller-provided TCP connector when a UDP
-response is truncated, without introducing transport dependencies. Default DNS
-server discovery is an explicit `transport::system_dns_config` snapshot;
-NSS/scoped system policy remains with the existing bounded getaddrinfo Resolver.
-Optional `Mira::dnssec` validates positive RRsets through explicit DS anchors,
-DNSKEY self-signatures and signed parent DS delegation. It supports algorithm
-13 (ECDSA-P256/SHA-256), 15 (Ed25519), and SHA-256 DS, bounds records/bytes/depth/
-queries/signature checks, and never trusts AD. Unknown algorithms, missing
-proof, wildcard expansion and negative answers fail closed. Trust anchors are
-replaced explicitly through trusted out-of-band policy, not RFC5011 learning.
-Queries age each answer and DNSKEY/DS evidence batch from its own receipt time,
-rounding elapsed time up and saturating exhausted TTLs at zero. Collecting
-validation evidence must not extend a response's cache lifetime.
-The default DNS component does not gain an OpenSSL dependency.
+<a id="socks5-dnsdoh-and-mqtt"></a>
 
-`Mira::mqtt` covers MQTT 3.1.1 and 5.0 in three layers. The codec encodes and
-decodes all fifteen packet types for both roles and refuses to emit anything
-its decoder would reject: fixed-header flags, minimal Variable Byte Integers,
-well-formed UTF-8 without U+0000, topic name/filter syntax (including 5.0
-shared subscriptions), packet identifiers, reason codes per packet and version,
-and in 5.0 the per-packet property table, property values and duplicates.
-Direction is part of decoding, and an oversized packet fails from its fixed
-header alone. `Session` is a socket-free client: QoS 1/2 sender and receiver
-flows, packet-identifier allocation, the server's CONNACK limits (Receive
-Maximum, Maximum Packet Size, Maximum QoS, Retain/Wildcard/Shared/Subscription
-Identifier availability, Server Keep Alive, Assigned Client Identifier),
-inbound topic aliases, keep-alive with PINGRESP supervision, enhanced AUTH
-exchange, and resumption that resends unacknowledged PUBLISH (DUP) in original
-order or reports them `discarded`. Replay observes the new connection's packet
-size and Receive Maximum; PUBREL controls can pass quota-blocked PUBLISH packets.
-Oversized retained packets fail the new connection instead of violating its
-negotiated maximum. Nothing is queued invisibly:
-the server's Receive Maximum, identifier exhaustion and the output bound return
-`would_block`; peer violations close the session with a 5.0 DISCONNECT reason.
-`Client<Stream>` borrows a caller-owned stream and follows the duplex stream
-contract: one reader (`receive` / `wait_for`) beside serialized writers, with
-`keep_alive(loop)` as a timer-driven writer, so keep-alive never depends on
-read deadlines that would poison a TLS session. Client and Session share the
-event bound, including reconnect abandonment notices. `connect` accepts an
-asynchronous authentication callback `(const Event&, OperationOptions)` so
-initial AUTH challenges can be answered before CONNACK; the method must match
-CONNECT throughout, and callback waits should honor the operation options.
-Received QoS 1 messages are
-acknowledged when surfaced. `ws::ByteStream` adapts negotiated binary WebSocket
-messages to the client stream contract. Versioned `checkpoint/restore` serializes
-QoS 1/2 in-flight state and inbound QoS 2 release IDs, binding broker/tenant scope,
-client ID and version. Client-owned Session snapshots must use the queue-aware
-Client entry point, which refuses undelivered events and pending I/O. Expired
-completion IDs remain reserved until consumed; restoration separates expiry
-notices from the CONNACK handshake budget. Atomic disk storage, confidentiality,
-business transactions and clock persistence remain caller responsibilities.
-This is not a WAL or business exactly-once. MQTT 5 outbound topic aliases are
-explicitly bounded by local and peer limits. Mapping is connection-local and
-only committed after output admission; reconnect clears it, while retained
-QoS/checkpoint records keep complete topic names. `run_with_reconnect` supplies
-explicit bounded/backoff policy around an existing client. A broker remains
-outside the library.
+### SOCKS5、DNS/DoH 与 MQTT
 
-### Explicit request state and file transfer
+**SOCKS5**。`Mira::socks` 在任意有界流上为客户端和代理端实现 RFC 1928 CONNECT 及 RFC 1929 明文用户名/密码认证。严格解析和格式化地址，失败响应转为类型化错误。逐条按精确长度读取，握手后流正好指向隧道首字节，可直接接 TLS 或 HTTP，无需回推缓冲。BIND 暴露两次响应，UDP ASSOCIATE 采用严格的无分片 UDP 分帧。
 
-HTTP Cookie/cache state is enabled only by `RedirectOptions::state`, including
-zero-redirect calls. Its lifetime and strict scheme/host/port scope belong to
-the caller. Cache entries require explicit freshness and a credential-free
-GET/200 exchange; all request headers select the variant. Clearing state
-invalidates in-flight Cookie and cache writes. This is not browser SameSite/
-public-suffix behavior, heuristic caching or automatic 304 revalidation.
+`client::Socks5UdpSession` 持有控制连接和套接字；控制监视任务须显式汇合，控制端 EOF 会关闭中继。它过滤中继源地址，不在本地解析目标名称，拒绝不支持的分片。中继授权和通用代理服务策略归应用。`client::dial_via_socks5` 在同一时限内组合 `tcp::dial` 与 `socks::connect`，直接发送未解析的目标域名，避免目标查询泄露到隧道外。
 
-`tcp::Socket::send_file` uses native sendfile/TransmitFile or an explicit bounded
-copy loop, with observable native/copied counts. Cancellation may follow partial
-output; source file contents must stay immutable until the receiver consumes
-them. A lazy shared transfer token survives wrapper close/destruction, and
-competing multi-step transfers are refused. Ordinary write APIs must not be
-mixed into an active transfer. User-buffer kernel zero-copy and Linux pipe
-splice are not implemented; `send_buffer` reports its copy path honestly.
-The 2026-10-26 resident-file loopback sample (32 MiB, five rounds) measured
-1430.53 MiB/s copy and 1883.08 MiB/s native on one macOS host. These are local
-observations, not a platform-independent throughput guarantee.
+**DNS 与 DoH**。`Mira::dns` 按 RFC 1035 / RFC 6891 编解码，输入一律视为不可信：压缩指针必须严格向后指向首部之后的位置；域名在线上最多 255 字节；分配前按限额及可容纳的字节数检查记录数；强制固定 RDATA 大小并拒绝多余尾字节。A、AAAA、CNAME/NS/PTR、MX、TXT、SOA 和 EDNS(0)（扩展 RCODE、RFC 8467 填充）有类型表示，其他记录原样往返 RDATA。编码不压缩。
 
-TCP TLS 1.3 early data is opt-in through the bounded engine/stream API with
-mandatory server ReplayStore admission. The full replay, authentication,
-ticket-rotation, cancellation and resource threat model is in ROADMAP.md.
-Reject-to-1RTT retry is confined to the same connection and explicitly
-replay-safe bytes; it is not business exactly-once or cross-process replay safety.
+- RFC 8484 辅助函数双向映射 GET/POST，严格校验 base64url、媒体类型、状态并映射 HTTP 错误。`doh::query` 在 HTTP/1 `ClientConnection`（可含 TLS）上执行单次交换。`doh::query_multiplexed` 对有界 H2/H3 客户端请求执行相同的状态、媒体类型、大小、身份及 Age 校验，不耦合任何协议引擎。查询 ID 为 0，响应须回答对应问题。
+- `query_udp` / `query_tcp` 在专用的借用传输上按显式截止时间异步交换报文。UDP 响应截断时，`query_with_tcp_fallback` 组合调用方提供的 TCP 连接器，不引入传输依赖。默认 DNS 服务器由 `transport::system_dns_config` 显式获取快照；NSS 与分域系统策略仍交给有界 getaddrinfo Resolver。
+- 可选 `Mira::dnssec` 通过显式 DS 信任锚、DNSKEY 自签名和已签名的父区 DS 委派验证肯定回答的 RRset。支持算法 13（ECDSA-P256/SHA-256）、15（Ed25519）及 SHA-256 DS。限制记录数、字节、深度、查询次数和验签次数，从不信任 AD 位。算法未知、证明缺失、通配符展开或否定回答时一律拒绝。信任锚由可信带外策略显式替换，不做 RFC5011 自动学习。
+- 各应答与每批 DNSKEY/DS 证据从各自接收时刻起计时，已用时间向上取整，TTL 最低降至零。收集验证证据不能延长缓存寿命。默认 DNS 组件不因此依赖 OpenSSL。
 
-### Managed serving and grace shutdown
+**MQTT**。`Mira::mqtt` 分三层支持 MQTT 3.1.1 和 5.0：
 
-`tcp::serve(loop, listener, handler, options)` stops admission, drains accept,
-closes the listener and lets existing handlers finish during `grace_period`.
-It then requests cooperative cancellation and joins all work. Admission
-`io.deadline` is separate from optional `handler_deadline`. Zero grace cancels
-immediately; a positive grace requires the EventLoop overload. Handler
-exceptions skip grace and cancel siblings, then rethrow after cleanup. Grace
-bounds when cancellation is requested, never forces destruction of a suspended
-handler or guarantees a hard serve-return deadline.
+1. 编解码器支持两个角色的全部 15 类报文，不生成自身会拒绝的报文。校验固定首部标志、最短变长字节整数、不含 U+0000 的合法 UTF-8、主题名和过滤器语法（含 5.0 共享订阅）、报文标识符、各报文与版本的原因码，以及 5.0 的逐包属性表、属性值和重复项。解码区分方向，仅读固定首部即可拒绝超大包。
+2. `Session` 是不依赖套接字的客户端状态机。管理 QoS 1/2 双向流程、报文 ID 分配、CONNACK 限制（Receive Maximum、Maximum Packet Size、Maximum QoS、Retain/Wildcard/Shared/Subscription Identifier 可用性、Server Keep Alive、Assigned Client Identifier）、入站主题别名、带 PINGRESP 监控的保活与增强 AUTH。恢复时按原序重发未确认 PUBLISH（DUP），或报告 `discarded`。重放遵守新连接的包大小和 Receive Maximum，PUBREL 控制包可越过受配额阻塞的 PUBLISH。保留包过大则新连接失败，不突破协商上限。达到服务端 Receive Maximum、标识符耗尽或输出满时返回 `would_block`，不隐式排队；对端违规则带 5.0 DISCONNECT 原因关闭会话。
+3. `Client<Stream>` 借用调用方的双工流，单个读取方（`receive` / `wait_for`）与串行写入方并存。`keep_alive(loop)` 是计时器驱动的写入方，不依赖会使 TLS 会话失效的读取超时。客户端和会话共用事件上限，含重连时的丢弃通知。`connect` 接受异步认证回调 `(const Event&, OperationOptions)`，可在 CONNACK 前回应初始 AUTH 挑战。认证方法必须始终匹配 CONNECT，回调等待应遵守操作选项。收到的 QoS 1 消息在交付时确认。`ws::ByteStream` 将协商后的二进制 WebSocket 消息适配为客户端流。
 
-With TLS and H2 enabled, `mira_https_managed_server` demonstrates separate
-connection/handshake admission, handshake deadlines, explicit H1/H2 ALPN
-dispatch, missing/unknown-ALPN refusal and drain/cancel/join. It serves one H1
-request or one H2 batch per connection; it is a composition example, not a
-complete production HTTP server. `mira_loop_group_server` demonstrates separate
-worker loops, not cross-worker transfer of already attached sockets.
+带版本的 `checkpoint/restore` 序列化 QoS 1/2 在途状态与入站 QoS 2 释放 ID，绑定代理/租户作用域、客户端 ID 和版本。客户端持有的会话须走能检查队列的客户端快照入口，有未交付事件或在途 I/O 时拒绝。已过期的完成 ID 保留至被消费；恢复时过期通知与 CONNACK 握手预算分离。磁盘原子存储、机密性、业务事务和时钟持久化归调用方；这不是 WAL，也不保证业务恰好一次。
 
-## Verification snapshots and remaining evidence
+MQTT 5 出站主题别名受本地和对端显式上限约束。映射只在当前连接有效，输出获准后才提交，重连清空；保留的 QoS 和检查点记录始终保存完整主题名。`run_with_reconnect` 围绕现有客户端提供显式有界重连和退避策略。库不提供代理服务器。
 
-The [audit record](AUDIT-2026-09-30.md) records the latest tested revision and
-hosted CI results, including Windows MSVC independent HTTP/3 and Retry
-interoperability, MinGW H2/H3 runtime coverage and the Task stack regression.
-Linux and macOS protocol jobs also require independent HTTP/3 curl and Retry
-checks. The measurements below are historical development snapshots; they do
-not replace verification of a release candidate.
+<a id="explicit-request-state-and-file-transfer"></a>
 
-- 2026-10-26 completion snapshot: C++23 Release on AppleClang 21 and GCC 16
-  each passed 104/104 CTest cases with TLS, WebSocket, H2/H3 and DNSSEC enabled.
-  Installed-SDK consumer/component-isolation checks passed. iOS arm64 Simulator
-  executed 100 cases successfully with three host-side Python harnesses skipped;
-  Android arm64 Emulator executed 99 successfully with the same three harnesses
-  skipped and one filesystem Unix-socket test skipped because the adb-shell
-  security policy denied bind. The skip remains explicit; security enforcement
-  was not changed. These are simulator, not physical-device, results. TLS early
-  data has separate real OpenSSL client/server interoperability on the desktop.
-  The full 104-case protocol configuration also passed ASan/UBSan Release
-  verification on macOS. A separate DNSSEC-only configuration (TLS, WebSocket,
-  H2 and H3 disabled) passed its tests and installed-component isolation checks.
-  Additional file-transfer tests cover sparse offsets above 4 GiB and truncated
-  sources. Android also exercises test-only sendfile EINVAL/ENOSYS injection
-  before and after partial native progress, copy/native byte accounting, and
-  real EPIPE with thread signal-mask restoration and preservation of a pending
-  SIGPIPE. Error injection proves fallback control flow, not the availability
-  of every filesystem/provider; Windows sparse-file tests require native CI.
-  The Android shared-library transfer configuration also passed its real
-  sparse-file, EOF and SIGPIPE cases. Linker fault injection is enabled only
-  with a static core, because executable-level wrapping cannot intercept a
-  shared library's already-linked sendfile calls.
-  Per-test evidence is produced by `scripts/ci/run_mobile_tests.py` under the
-  selected build's `mobile-results/` directory. These local results do not
-  replace subsequent CI on the exact committed revision.
+### 显式请求状态与文件传输
 
-- Native Windows 2026-10-26 snapshot before the new file-transfer APIs (Release, Ninja, Windows
-  x64): MSVC VS2026 (cl 19.51, OpenSSL 3.5.9 built from source, static) and
-  UCRT64 MinGW GCC 16.2 (OpenSSL 3.6.5; nghttp2, nghttp3 and ngtcp2 from the
-  pinned dependency script) each passed the base configuration 58/58.
-  `mira_local_tests` 2/2 and `mira_udp_tests` 155/155 ran on both toolchains:
-  Unix-domain factories and UDP ancillary metadata/send options return
-  `not_supported` on native Windows rather than silently degrading. The MinGW
-  full TLS/WebSocket/H2/H3 configuration passed 114/114 after four
-  environment-sensitive tests (DoH interop, H2 interop, two death tests) were
-  rerun without the machine's HTTP proxy variables and outside the parallel
-  batch. A standalone program bound a real `fe80::` link-local zone address,
-  dialed it through the system resolver via `HttpClient`, and confirmed the
-  wire `Host` carries no zone on both toolchains. A 30-second H3 fault-harness
-  soak on the native Windows IOCP backend (3 clients, 128 KiB payload, seed
-  20260928) passed 588/588 requests across 49 clean rounds and 441/441
-  overlapping short streams, with 62,591 UDP packets each way under injected
-  loss, duplication and reordering; every final connection, route, tombstone,
-  queued-byte and reserved-byte counter returned to zero, peak RSS 21.8 MB.
-  This is one host, not multi-host/WAN evidence.
+只有 `RedirectOptions::state` 会启用 HTTP Cookie 与缓存，即使允许的重定向次数为零也一样。生命周期由调用方管理，作用域严格按协议、主机、端口划分。缓存要求显式新鲜度以及不带凭据的 GET/200 交换，所有请求首部都参与选择变体。清空状态会使在途 Cookie 和缓存写入失效。不实现浏览器 SameSite、公共后缀规则、启发式缓存或自动 304 再验证。
 
-- Historical 2026-09-29 phase source (HTTP/3 0-RTT, MQTT, documentation sync): local
-  AppleClang Release, GCC 16 and ASan+UBSan each ran 97 tests, 95 passed and
-  the 2 external HTTP/3 curl interop tests skipped (no HTTP3 curl locally), 0
-  failed. GCC 13 base configuration 49/49 and GCC 14 full protocol configuration
-  95 passed + 2 skipped; MinGW cross-compiled every MQTT
-  target; installed-consumer and layering checks passed. `http3_early` counts
-  flights to prove accepted 0-RTT completes in one round trip, rejected 0-RTT
-  is resubmitted on the same stream IDs, a hand-built client's unsafe early
-  POST gets 425 without surfacing, and SETTINGS drift is refused; mutations
-  removing the 425 path, the resubmission or 0.5-RTT readiness each fail it.
-  `http3_early_udp` repeats the client path through `http3::Connection` over
-  real UDP. MQTT: codec 190 checks, session 160, real-TCP client 98, interop
-  25 cases including 8 against mosquitto 2.1.2, and 145k fuzz inputs in 91 s
-  under ASan+UBSan. There is no third-party HTTP/3 0-RTT peer evidence yet.
+`tcp::Socket::send_file` 使用原生 sendfile/TransmitFile 或显式有界复制循环，分别报告两种路径的字节数。取消时可能已部分发送；接收方消费完毕前不可修改源文件。惰性共享传输令牌在包装器关闭或销毁后仍存活。并发竞争的多步传输会被拒绝，传输中不得混用普通写接口。未实现用户缓冲区的内核零复制或 Linux 管道 splice，`send_buffer` 明确报告复制路径。
 
-- Commit `d3424f0`: CI 17/17 and official Autobahn 25.10.1 including compression,
-  517 cases per role (514 OK + 3 INFORMATIONAL), 1,034 total (1,028 OK +
-  6 INFORMATIONAL), zero failures/NON-STRICT/missing/excluded cases.
-- Historical 2026-09-28 source including trust-bound ticket caching: local AppleClang
-  Release, GCC and ASan+UBSan each passed 85/85; installed-consumer and dependency
-  isolation checks passed. macOS LeakSanitizer was not run. This is local evidence,
-  not a substitute for this revision's remote cross-platform CI.
-- Trust-cache fix: Release affected QUIC/H3/CONNECT regression 22/22; final
-  targeted normal-resumption plus four trust tests 5/5 each on Release, GCC
-  and ASan+UBSan. Tests cover same-path CA rotation with/without 0-RTT, an
-  unchanged certificate with AUX serverAuth rejection, and uncached default
-  system trust. macOS uses `detect_leaks=0`; this is not LeakSanitizer evidence.
-- `ws.connect_network`: real TCP H2 and UDP H3, each with compression
-  off/on, four passing scenarios. This is same-library networking, not an
-  independent CONNECT peer. The first-Initial-flight drop setting was removed;
-  this test does not establish PTO recovery.
-- `build/all-main/sustained-600.json`: 600-second real-UDP H3 loopback soak,
-  13,548/13,548 requests and 10,161/10,161 short streams completed during slow
-  response overlap. Final connections/routes/tombstones/queued bytes/reserved
-  payload bytes are all zero. One host, not multi-host/WAN or an RSS limit.
-- iOS host smoke and unsigned cross-build passed; signed device execution has
-  not been validated. Android device runs, multi-host/WAN and longer resource
-  measurements remain without evidence. MinGW passed independent HTTP/3 and Retry
-  CTest cases, but does not build a source-pinned curl in its job; that stricter
-  Windows client configuration is exercised by MSVC.
+2026-10-26 在一台 macOS 主机上用驻留内存的文件做回环测试（32 MiB，五轮）：复制 1430.53 MiB/s，原生 1883.08 MiB/s。这只是本机观测，不承诺跨平台吞吐量。
 
-## What CI found that local testing could not
+TCP TLS 1.3 早期数据须通过有界引擎或流接口显式启用，服务端强制执行 ReplayStore 准入。完整的重放、认证、票据轮换、取消及资源威胁模型见 ROADMAP.md。拒绝后转 1-RTT 重试仅限同一连接中明确可安全重放的字节，不保证业务恰好一次或跨进程防重放。
 
-Both bugs below built cleanly and passed every test on the development machine.
-Both would also have passed a Windows job that only compiled — which is the
-argument for running tests on every platform rather than building on them.
+<a id="managed-serving-and-grace-shutdown"></a>
 
-1. **Winsock numbers are not Win32 numbers.** MSVC's `std::system_category()`
-   maps part of the Winsock space: `WSAEADDRINUSE` is in the table, so the
-   exclusive-bind test passed, but `WSAECONNREFUSED` is not. A refused
-   connection therefore compared equal to `std::errc::connection_refused` on
-   POSIX and to nothing at all on Windows. Fixed by `Mira::socket_error`,
-   which translates the Winsock codes that have a portable equivalent.
+### 托管服务与优雅关闭
 
-2. **IOCP completions report NTSTATUS — a third numbering space.**
-   `OVERLAPPED_ENTRY::Internal` holds an NTSTATUS
-   (`STATUS_CONNECTION_REFUSED` is `0xC0000236`), not a Winsock error. So
-   fixing (1) alone changed nothing: the value never reached the translation.
-   `WSAGetOverlappedResult` is the documented way back to a Winsock number.
+`tcp::serve(loop, listener, handler, options)` 停止准入，排空 accept，关闭监听器，让已有处理器在 `grace_period` 内完成，然后请求协作取消并汇合所有工作。准入的 `io.deadline` 与可选的 `handler_deadline` 独立。宽限期为零时立即取消；正值要求使用 EventLoop 重载。处理器抛出异常时跳过宽限，取消兄弟任务，清理后重抛。宽限期只约束何时发起取消，不强制销毁挂起的处理器，也不保证服务在固定时刻返回。
 
-3. **Nothing on this machine runs IOCP.** The per-operation cancellation work
-   added a third case of the same shape, pre-emptively rather than after the
-   fact. The Windows paths — a pinned reason surviving a success packet,
-   `ERROR_NOT_FOUND`, accept-socket reclamation, buffer release strictly after
-   the drain — are compiled locally through mingw-w64, which catches type and
-   lifetime errors cheaply, but mingw is not MSVC and a compile is not a run.
-   Those semantics had no local evidence at audit time. The 2026-10-26 native
-   Windows Release runs (MSVC VS2026 and UCRT64 MinGW GCC 16, see the
-   verification snapshot below) now execute the IOCP backend end to end on a
-   Windows machine, including the cancellation/deadline suites; the audit
-   record remains the revision-specific reference for its own snapshot.
+启用 TLS 和 H2 后，`mira_https_managed_server` 演示连接与握手分别准入、握手截止时间、显式 H1/H2 ALPN 分派、拒绝缺失或未知的 ALPN，以及排空、取消与汇合。每条连接只处理一个 H1 请求或一批 H2 请求，是组合示例而非完整生产服务器。`mira_loop_group_server` 演示独立工作循环，不在工作线程间移交已绑定套接字。
 
-4. **A toolchain the CI image defaults to is not the toolchain a library
-   requires.** `std::stop_token` is gated behind
-   `_LIBCPP_HAS_NO_EXPERIMENTAL_STOP_TOKEN` in the libc++ that NDK 27 and 28
-   ship (LLVM 18 and 19), and LLVM 20 removed the gate — so the Android job
-   could not build this library at any API level while it used
-   `$ANDROID_NDK_ROOT`. The NDK version is now pinned.
+<a id="verification-snapshots-and-remaining-evidence"></a>
 
-   The instructive part is the diagnosis. `TaskScope` has used
-   `std::stop_source` since it was written, so the requirement predates this
-   work by some margin; it stayed invisible only because no translation unit
-   the Android job compiled happened to include that header. And the first
-   attempt at a fix — raising the API level — was a guess that CI disproved,
-   because libc++'s availability gating is Apple-only and had nothing to do
-   with it. Reading the libc++ sources for the exact gate, and then building
-   against a newer NDK locally, produced the answer in minutes.
+## 验证快照与证据缺口
 
-The pattern is worth naming, because it will recur: **the dangerous
-portability bug is the one where every platform builds and runs, and one of
-them silently fails to match the condition callers switch on.**
+[审计记录](AUDIT-2026-09-30.md) 给出当时的实测修订版和托管 CI 结果，含 Windows MSVC 独立 HTTP/3 与 Retry 互操作、MinGW H2/H3 运行覆盖及 Task 栈回归。Linux 和 macOS 协议作业也要求独立 HTTP/3 curl 与 Retry 检查。以下为历史开发快照，不替代候选版本验证。
 
-A corollary for the development machine: cross-compiling the backend it cannot
-run is worth doing anyway. It turns a class of mistake that would otherwise
-cost a twenty-minute CI round trip into a local error message, without
-pretending to be verification.
+**2026-10-26：桌面与移动端。** 启用 TLS、WebSocket、H2/H3 和 DNSSEC 后，AppleClang 21 与 GCC 16 的 C++23 Release 构建各通过 CTest 104/104。安装版 SDK 使用方、组件隔离检查通过。macOS Release 全协议配置也通过 ASan/UBSan 的 104 项验证。仅启用 DNSSEC（关闭 TLS、WebSocket、H2、H3）的独立配置通过测试及安装组件隔离检查。TLS 早期数据另有桌面端真实 OpenSSL 客户端和服务端互操作证据。
 
-## Mainline production extensions
+- iOS arm64 模拟器通过 100 项，跳过 3 项宿主机 Python 测试。Android arm64 模拟器通过 99 项，除同样 3 项外，还因 adb-shell 安全策略拒绝 bind 而跳过 1 项文件系统 Unix 套接字测试，未放宽安全策略。模拟器不等于真机。`scripts/ci/run_mobile_tests.py` 在所选构建目录的 `mobile-results/` 下保存逐项证据。上述本地结果不替代精确提交的后续 CI。
+- 文件传输另测超过 4 GiB 的稀疏偏移和截断源文件。Android 在原生传输开始前和部分成功后注入仅供测试的 sendfile EINVAL/ENOSYS，核对原生/复制字节数；真实 EPIPE 用例检查线程信号掩码恢复和待处理 SIGPIPE 保留。故障注入只证明回退控制流，不证明所有文件系统或提供方可用。Windows 稀疏文件仍需原生 CI。
+- Android 共享库配置也通过真实稀疏文件、EOF、SIGPIPE 用例。链接器故障注入只对静态核心启用，因为可执行文件级包装无法拦截共享库内已链接的 sendfile 调用。
 
-- `client::Http2Client` / `Http3Client` own origin-keyed multiplexed transports,
-  TLS/QUIC and session scheduling. One origin shares connection establishment;
-  explicit origin/request caps return backpressure, never an unbounded queue.
-  Request stop/deadline is independent of other callers. Stop/close/join drains
-  connecting and active requests before destroying drivers and transports.
-  Optional CMake components carry only their own protocol dependency closure.
-  No automatic protocol downgrade or business-request retry is performed.
-- TLS server identity tables are immutable snapshots selected from the current
-  ClientHello. Reload loads and validates outside the publication lock; new
-  engines capture the replacement and existing engines retain their generation.
-  mTLS, ALPN and revocation policies are common to identities. Explicit OCSP
-  request/require validates the leaf's staple without online fetching; native
-  operating-system trust remains a separate, unimplemented policy.
-- QUIC PMTUD, UDP payload ceiling and congestion algorithm are configurable.
-  RFC 9221 DATAGRAM queues are independently bounded and drop overflow without
-  stalling reliable streams; this is not HTTP/3 DATAGRAM/WebTransport. qlog sinks
-  and connection statistics are opt-in, with callback lifetime/reentrancy rules.
-- System Resolver caches use caller-selected policy ages, never invented DNS
-  TTLs. In-flight coalescing preserves independent cancellation. Separate wire
-  queries have no resolver worker to join; they do not replace NSS automatically.
-- Operation observers and stream decorators report metadata, not payloads;
-  fixed-size metrics can be shared across loops. Sink implementations must be
-  nonblocking/noexcept and must not reenter or destroy observed owners.
-- Independent aioquic validates accepted/rejected early data and WebSocket
-  Extended CONNECT in the client-to-Mira-server direction. A 1,800-second,
-  16-client real-UDP fault snapshot completed 116,480 requests with zero final
-  connection/route/queue reservations; these are bounded loopback observations,
-  not WAN, every future revision or process-RSS certification.
+**2026-10-26：新增文件传输 API 之前的原生 Windows 快照。** Windows x64、Ninja、Release 环境下，MSVC VS2026（cl 19.51，源码静态构建 OpenSSL 3.5.9）与 UCRT64 MinGW GCC 16.2（OpenSSL 3.6.5，nghttp2、nghttp3、ngtcp2 来自锁定依赖脚本）均通过基础配置 58/58。
 
-## Next-phase goals
+- 两套工具链都执行了 `mira_local_tests` 2/2 和 `mira_udp_tests` 155/155。原生 Windows 的 Unix 域工厂、UDP 辅助元数据及发送选项返回 `not_supported`，不静默降级。MinGW 的 TLS/WebSocket/H2/H3 全配置通过 114/114，其中 4 项受环境影响（DoH 互操作、H2 互操作、两个进程终止测试），清除该次运行的 HTTP 代理变量并脱离并行批次后复测通过。
+- 独立程序绑定真实 `fe80::` 链路本地区域地址，通过 `HttpClient` 和系统解析器拨号。两套工具链均确认线上 `Host` 不含区域标识。
+- 原生 IOCP 上的 H3 故障测试持续 30 秒，3 个客户端、128 KiB 载荷、种子 20260928，注入丢包、重复和乱序。49 轮完成 588/588 个请求、441/441 条重叠短流，两个方向各 62,591 个 UDP 包。结束时连接、路由、墓碑记录、排队字节和预留字节计数均为零，峰值 RSS 21.8 MB。仅单机，不代表跨主机或广域网。
 
-The 2026-09-29 phase delivered HTTP/3 0-RTT, HTTP/1 `Expect: 100-continue` with
-duplex early-response handling, and the independent SOCKS5, DNS/DoH and MQTT
-modules; their boundaries are recorded above. Subsequent mainline work adds
-structured duplex H2/H3 scheduling, in-process replay admission, multiplexed
-DoH mapping, MQTT WebSocket/checkpoints, TLS identity/revocation configuration,
-UDP metadata and independent aioquic early-data/Extended CONNECT checks.
-Still open: remembered server SETTINGS, native system trust, distributed durable
-replay storage, Windows ancillary data, device runs and multi-host/WAN evidence. gRPC, Redis and WebRTC stay ecosystem layers
-above the network core. Release and downstream migrations remain separate from
-work on Mira itself.
+**2026-09-29：HTTP/3 0-RTT、MQTT 与文档同步。** 本地 AppleClang Release、GCC 16 和 ASan+UBSan 各跑 97 项，95 项通过、2 项外部 HTTP/3 curl 互操作因本地无支持 HTTP3 的 curl 跳过，0 项失败。GCC 13 基础配置 49/49；GCC 14 全协议通过 95 项、跳过 2 项。MinGW 交叉编译所有 MQTT 目标。安装使用方与分层检查通过。
 
-## Production composition additions (unreleased main)
+- `http3_early` 统计收发轮次，验证已接受的 0-RTT 一次往返完成、拒绝后沿用流 ID 重提、手工构造客户端的不安全早期 POST 返回 425 且不交付应用、拒绝 SETTINGS 漂移。分别去掉 425、重新提交或 0.5-RTT 就绪逻辑的变异版本都未通过。`http3_early_udp` 通过真实 UDP 和 `http3::Connection` 重走客户端路径。当时尚无第三方 HTTP/3 0-RTT 对端证据。
+- MQTT 编解码器 190 项检查、会话 160 项、真实 TCP 客户端 98 项、互操作 25 例（含 mosquitto 2.1.2 的 8 例）。ASan+UBSan 下 91 秒处理 145k 个模糊输入。
 
-- `tls::Context` publishes immutable certificate/SNI snapshots. New engines
-  obtain the latest snapshot; existing engines retain theirs. Every identity
-  and generation has an isolated resumption scope. mTLS and multi-ALPN compose
-  in the same configuration. Local CRLs and explicit OCSP request/require
-  policy are bounded and offline; OpenSSL trust is not native OS policy.
-- Resolver caches are opt-in bounded local policy caches, not TTLs supplied by
-  getaddrinfo. In-flight callers have independent cancellation. Dedicated
-  `dns::query_udp/query_tcp` operations do not create background resolver
-  threads; server selection and retry remain application policy. The explicit
-  TCP-fallback helper handles truncated UDP responses without resolver threads. UDP supports ASM membership and POSIX packet metadata/source control;
-  Windows ancillary data is explicitly unsupported, and the rejection path
-  itself has native Windows runtime evidence (2026-10-26 snapshot).
-- QUIC exposes PMTUD/UDP payload and congestion settings, unreliable RFC 9221
-  DATAGRAM messages, qlog and connection statistics. DATAGRAM receive overflow
-  drops messages rather than consuming unbounded memory or blocking reliable
-  streams. This is not an HTTP/3 DATAGRAM or WebTransport implementation.
-- `ws::ByteStream` transports binary-stream protocols including MQTT. MQTT
-  checkpoint/restore binds format version, client ID and a caller-supplied
-  broker/tenant scope; pending delivery notices prevent unsafe snapshots and
-  identifier reuse. Durable atomic disk writes and business transactions are
-  outside the checkpoint format. SOCKS5 provides BIND replies and UDP ASSOCIATE
-  framing/lifetime composition; fragmented SOCKS UDP is refused.
-- `observe` decorates arbitrary result tasks; `ObservedStream` selects wire or
-  plaintext observation by placement. Notifications carry correlation, duration,
-  outcome and byte count, not payload data. Fixed-size metrics are thread-safe;
-  external sinks must be noexcept, non-blocking and safe for their sharing scope.
-- Independent aioquic-to-Mira validation covers authenticated H3, accepted and
-  rejected early data, and WebSocket Extended CONNECT binary/control/close.
-  Its direction and workload are explicit; this does not certify every stack.
-  A 1,800-second 16-client loopback fault snapshot completed 116,480 requests
-  and drained resource counters to zero. This is not multi-host/WAN evidence.
+**其他快照与限制**：
 
-## Decisions on record
+- 提交 `d3424f0`：CI 17/17。官方 Autobahn 25.10.1 含压缩，每个角色 517 例（514 OK + 3 INFORMATIONAL），共 1,034 例（1,028 OK + 6 INFORMATIONAL），失败、NON-STRICT、缺失和排除均为零。
+- 2026-09-28 含信任域绑定票据缓存的源码：本地 AppleClang Release、GCC 和 ASan+UBSan 各通过 85/85，安装使用方和依赖隔离检查通过。macOS 未运行 LeakSanitizer，本地证据不替代远程跨平台 CI。
+- 信任缓存修复：Release 受影响的 QUIC/H3/CONNECT 回归 22/22；正常恢复加四项信任测试在 Release、GCC、ASan+UBSan 上各 5/5。覆盖同一路径轮换 CA（开关 0-RTT）、证书不变但 AUX 拒绝 serverAuth，以及默认系统信任不缓存。macOS 设置 `detect_leaks=0`，不构成 LeakSanitizer 证据。
+- `ws.connect_network`：真实 TCP H2 和 UDP H3 各测压缩开关，共四种场景通过。两端同库，不是独立 CONNECT 对端。已移除首次 Initial 批次丢包设置，该测试不证明 PTO 恢复。
+- `build/all-main/sustained-600.json`：真实 UDP H3 回环长稳 600 秒，慢响应交叠期间完成请求 13,548/13,548、短流 10,161/10,161。最终连接、路由、墓碑、排队字节和预留载荷字节均为零。单机结果不代表跨主机、广域网或 RSS 上限。
+- iOS 宿主机冒烟与未签名交叉构建通过。仍缺 iOS 签名真机、Android 真机、跨主机/广域网及更长资源测量。MinGW 通过独立 HTTP/3 和 Retry 的 CTest，但作业内不从锁定源码构建 curl。更严格的 Windows 客户端配置由 MSVC 验证。
 
-| Decision | Choice | Why |
+<a id="what-ci-found-that-local-testing-could-not"></a>
+
+## 本地测试未发现的跨平台问题
+
+前两项在开发机编译和测试均正常，只做 Windows 编译也发现不了。跨平台运行时要核对调用方实际判断的错误条件，不能只看构建是否成功。
+
+1. **Winsock 与 Win32 错误号不同。** MSVC 的 `std::system_category()` 只映射部分 Winsock 错误，包含 `WSAEADDRINUSE`，因此独占绑定测试通过；却不含 `WSAECONNREFUSED`，导致 POSIX 上匹配 `std::errc::connection_refused` 的拒绝连接在 Windows 上无法匹配。`Mira::socket_error` 负责转换有可移植等价项的 Winsock 错误码。
+2. **IOCP 完成报告第三套编号 NTSTATUS。** `OVERLAPPED_ENTRY::Internal` 存的是 NTSTATUS（`STATUS_CONNECTION_REFUSED` 为 `0xC0000236`），不是 Winsock 错误。仅修复第一项仍无法进入映射，须用 `WSAGetOverlappedResult` 取回 Winsock 编号。
+3. **开发机不能运行 IOCP。** 逐操作取消涉及成功完成包到达后保留已锁定原因、`ERROR_NOT_FOUND`、回收接受套接字和排空后才释放缓冲区。审计时本地只能通过 mingw-w64 交叉编译，尽早发现类型和生命周期问题，不能代替 MSVC 或实际执行。2026-10-26 原生 Windows Release（MSVC VS2026、UCRT64 MinGW GCC 16）才补上 IOCP 端到端运行证据，含取消和截止时间套件。审计记录仍只对应原快照。
+4. **CI 镜像默认工具链未必满足要求。** NDK 27 和 28（LLVM 18、19）的 libc++ 用 `_LIBCPP_HAS_NO_EXPERIMENTAL_STOP_TOKEN` 限制 `std::stop_token`，LLVM 20 才取消限制。因此使用默认 `$ANDROID_NDK_ROOT` 时，调整 Android API 级别无效，现已锁定 NDK。`TaskScope` 一开始就使用 `std::stop_source`，只是旧 Android 作业没编译包含该头文件的翻译单元。CI 否定了调高 API 级别的方案：libc++ 的可用性门槛只针对 Apple。检查具体宏并在本地换新 NDK 构建才确认原因。
+
+交叉编译能把部分本需约 20 分钟 CI 往返才能发现的问题提前到本地，但不能算运行证据。
+
+<a id="mainline-production-extensions"></a>
+
+## 主线扩展
+
+- `client::Http2Client` / `Http3Client` 按源管理多路复用传输、TLS/QUIC 及会话调度。同源共享建连，源和请求数量有显式上限，饱和时施加背压而非无限排队。每个请求独立取消和超时。停止、关闭、汇合会先排空建连中及活动请求，再销毁驱动和传输。可选 CMake 组件仅引入各自协议依赖闭包。不自动降级协议或重试业务请求。
+- TLS 服务端依据当前 ClientHello 从不可变身份表选择身份。重载时在发布锁外加载、校验，新引擎使用替换后的快照，旧引擎保留原代次。各身份共用 mTLS、ALPN 和吊销策略。显式请求或要求 OCSP 时只验证叶证书随附响应，不在线抓取；原生操作系统信任是尚未实现的另一策略。
+- QUIC 可配置 PMTUD、UDP 载荷上限和拥塞算法。RFC 9221 DATAGRAM 不可靠消息队列独立有界，溢出丢弃，不阻塞可靠流；并非 HTTP/3 DATAGRAM 或 WebTransport。qlog 接收器及连接统计按需启用，回调须满足生命周期和重入限制。
+- 系统 Resolver 的缓存期限由调用方设定，不虚构 DNS TTL。合并在途查询不影响独立取消。直接报文查询没有解析工作线程需要汇合，也不自动替代 NSS。
+- 操作观察器和流装饰器只报告元数据，不报告载荷。固定大小的指标可跨循环共享。接收器必须非阻塞、不得抛异常、不得重入或销毁被观察对象。
+- 独立 aioquic 客户端到 Mira 服务端已验证早期数据接受、拒绝与 WebSocket 扩展 CONNECT。16 客户端、1,800 秒真实 UDP 故障快照完成 116,480 个请求，最终连接、路由、队列预留为零。仅为限定回环观测，不证明广域网表现、后续版本或进程 RSS 上限。
+
+<a id="next-phase-goals"></a>
+
+## 后续目标
+
+2026-09-29 阶段交付 HTTP/3 0-RTT、HTTP/1 `Expect: 100-continue` 与双工提前响应，以及独立的 SOCKS5、DNS/DoH、MQTT 模块。后续主线增加 H2/H3 结构化双工调度、进程内防重放准入、多路复用 DoH 映射、MQTT WebSocket 和检查点、TLS 身份与吊销配置、UDP 元数据，以及独立 aioquic 早期数据和扩展 CONNECT 检查。
+
+尚缺服务端 SETTINGS 记忆、原生系统信任、分布式持久防重放存储、Windows 辅助数据、真机与跨主机/广域网证据。gRPC、Redis 和 WebRTC 留在网络核心之上的生态层。发布和下游迁移与 Mira 自身开发分别决策。
+
+<a id="production-composition-additions-unreleased-main"></a>
+
+## 组合能力补充（当时尚未发布的主线）
+
+- `tls::Context` 发布不可变证书与 SNI 快照。每个身份和代次的恢复作用域隔离，mTLS 与多 ALPN 可共用配置。本地 CRL、显式请求或要求 OCSP 均为有界离线策略。OpenSSL 信任不等于原生操作系统策略。
+- Resolver 可选有界本地策略缓存，getaddrinfo 不提供 TTL。`dns::query_udp/query_tcp` 与截断后回退 TCP 的辅助函数不创建后台解析线程，服务器选择及重试由应用决定。UDP 支持 ASM 成员关系、POSIX 包元数据与源地址控制；Windows 明确不支持辅助数据，拒绝路径有 2026-10-26 原生运行证据。
+- `ws::ByteStream` 承载 MQTT 等二进制流协议。MQTT 检查点绑定格式版本、客户端 ID 及调用方指定的代理/租户作用域。待交付通知会阻止不安全的快照与 ID 复用；磁盘原子持久化、业务事务不在格式范围内。SOCKS5 提供 BIND 响应和 UDP ASSOCIATE 分帧与生命周期组合，拒绝 UDP 分片。
+- `observe` 装饰任意结果任务；`ObservedStream` 按放置位置观察线上数据或明文。通知只带关联信息、时长、结果、字节数，不含载荷。定长指标线程安全，外部接收器须满足其共享范围的安全要求。
+- 上述 aioquic 到 Mira 的验证还覆盖经认证的 H3 以及 WebSocket 扩展 CONNECT 的二进制、控制和关闭帧。只适用于该方向与负载，不代表所有协议栈。
+
+<a id="decisions-on-record"></a>
+
+## 已记录的决策
+
+| 事项 | 选择 | 边界 |
 |---|---|---|
-| **I/O model** | **completion-shaped public API** | A common operation contract for IOCP and reactor implementations |
-| Platform scope | Desktop runtime targets, including Windows MSVC independent H3/Retry and MinGW H2/H3 plus native Windows Release local runs (MSVC VS2026, UCRT64 MinGW); iOS/Android arm64 simulator protocol execution plus cross-builds | Physical-device execution is not claimed; BSD has no dedicated CI evidence |
-| Readiness API | POSIX-only, behind an explicit macro | A platform extension, not part of the portable operation contract |
-| Execution model | Lazy `Task<T>`, single-threaded `TaskScope` spawn/join and independent-worker `LoopGroup` | Bounded root-task admission does not make one loop or its sockets multi-thread-safe; suspended tasks cannot be arbitrarily destroyed |
-| Library form | Compiled library with modular public headers | Keep implementation boundaries explicit; the [release guide](RELEASES.md) defines source compatibility and requires rebuilding consumers |
-| Error model | `std::error_code` + `Result<T>` for operational failures | `Task` can still propagate body exceptions; this is not a no-exceptions guarantee |
-| Standard floor | C++23-only build; `Result<T>` directly aliases `std::expected<T, Error>` | Validate each toolchain and standard library; no C++20 compatibility mandate |
-| Buffer shape | Current `Buffer` is contiguous | Future segmented or borrowed-buffer designs need measured benefit and an explicit ownership contract |
-| Framework coupling | No host-framework dependency or old Aria API compatibility promise | Consumers adapt to the independent library after its contracts are established |
-| Protocol scope | HTTP/1.1, TLS, WebSocket/WSS, HTTP/2, QUIC, HTTP/3, SOCKS5, DNS/DoH and MQTT are implemented modules | Track protocol implementation separately from independent interoperability and per-platform runtime evidence |
+| I/O | 公开完成式接口 | IOCP 与 reactor 共享操作契约 |
+| 平台 | 桌面运行，含 Windows MSVC 独立 H3/Retry、MinGW H2/H3、原生 Windows Release（MSVC VS2026、UCRT64 MinGW）；iOS/Android arm64 模拟器执行协议与交叉构建 | 不声称真机验证；BSD 无专用 CI 证据 |
+| 就绪接口 | 仅 POSIX，显式宏保护 | 平台扩展，不属于可移植操作契约 |
+| 执行 | 惰性 `Task<T>`、单线程 `TaskScope` 启动和汇合、独立工作线程 `LoopGroup` | 有界根任务准入不使单循环或套接字支持多线程；挂起任务不能随意销毁 |
+| 库形态 | 编译库与模块化公开头文件 | 实现边界明确；[发布指南](RELEASES.md) 定义源码兼容性并要求使用方重新构建 |
+| 错误 | 操作失败用 `std::error_code` + `Result<T>` | `Task` 仍可传播任务体异常，不保证无异常 |
+| 语言 | 只支持 C++23，`Result<T>` 直接指代 `std::expected<T, Error>` | 各工具链和标准库分别验证，不要求兼容 C++20 |
+| 缓冲 | 当前 `Buffer` 连续存储 | 分段或借用设计须有实测收益和明确所有权契约 |
+| 框架 | 不依赖宿主框架，不承诺兼容旧 Aria API | 独立库契约确立后由使用方适配 |
+| 协议 | 已实现 HTTP/1.1、TLS、WebSocket/WSS、HTTP/2、QUIC、HTTP/3、SOCKS5、DNS/DoH、MQTT | 实现、独立互操作与逐平台运行证据分别跟踪 |
 
-## Staged acceptance
+<a id="staged-acceptance"></a>
 
-Stages are gates, not completion percentages or release dates. Each gate needs
-recorded evidence identifying the tested revision, toolchains, platforms and
-configuration; the historical milestones below do not certify these gates.
+## 分阶段验收
 
-1. **C++23 foundation and contracts.** Move the build baseline and selected
-   standard-library facilities to C++23. Document ownership, thread affinity,
-   error and short-transfer semantics. Compile independent minimal consumers
-   without Aria or compatibility adapters.
-2. **Lifecycle and structured execution.** Validate the implemented scope-owned
-   tasks and explicit join; add I/O cancellation/deadline propagation and safe
-   cross-layer drain. Test destruction and
-   close with pending read/write/accept/connect/timer work, nested task failure,
-   repeated cancellation and simultaneous completion. Require exactly-once
-   completion and no dangling kernel buffers, resumptions or resource leaks
-   across kqueue, epoll and IOCP, using applicable sanitizers and fault injection.
-3. **Bounded composable data flow.** Incremental body consumption, HTTP/1
-   uploads and bounded H2/H3 outputs are delivered; acceptance still requires
-   end-to-end producer/consumer measurements. Verify short transfers, partial failures,
-   early termination and slow peers over memory streams, TCP and TLS; measure
-   peak memory and outstanding work against configured bounds. Datagram
-   semantics are defined and delivered; UDP-based modules now owe conformance
-   evidence against them, not a definition.
-4. **Cross-platform and protocol correctness.** Run protocol negative cases,
-   fuzzing and interoperability checks; test normalized error/EOF/cancel/close
-   outcomes on each desktop backend. Obtain mobile runtime evidence before
-   promoting cross-compilation to runtime support. Keep TLS/mobile/BSD gaps
-   explicit rather than borrowing another platform's results.
-5. **Performance and API validation.** Publish reproducible benchmark inputs,
-   hardware, compiler/options and limits. Measure latency distributions,
-   throughput, CPU, allocations and peak memory under steady load, overload,
-   connection churn and cancellation. Compare identical workloads with suitable
-   baselines; do not infer performance from coroutine syntax or API shape.
-   Exercise independent client/server examples and review API clarity before
-   considering stabilization or additional protocol families.
+每阶段是验收条件，不是完成百分比或发布日期。须记录实测修订版、工具链、平台和配置，不能用历史里程碑代替。
 
-Consumer migration and public release require separate approval after these
-contracts and evidence are established. This plan promises neither old Aria
-interfaces nor another library's feature parity.
+1. **C++23 基础与契约**：构建基线及选用的标准库设施迁至 C++23。记录所有权、线程归属、错误和部分读写语义。编译不依赖 Aria 或兼容适配器的独立最小项目。
+2. **生命周期与结构化执行**：验证作用域持有任务和显式汇合、跨层取消、截止时间与安全排空。覆盖读、写、接受、连接、计时器仍挂起时销毁与关闭，嵌套任务失败、重复取消和同时完成。在 kqueue、epoll、IOCP 上结合适用的 Sanitizer 与故障注入，要求仅完成一次，无悬空内核缓冲、失效恢复或资源泄漏。
+3. **有界可组合数据流**：已交付正文增量消费、HTTP/1 上传和 H2/H3 有界输出，仍须端到端测量生产与消费。在内存流、TCP、TLS 上验证部分传输、部分失败、提前终止及慢对端，按配置上限测量峰值内存和在途工作。数据报语义已有定义及实现，UDP 模块须证明符合契约。
+4. **跨平台与协议正确性**：执行反例、模糊和互操作检查，逐个桌面后端验证归一化错误、EOF、取消与关闭结果。移动端须实际运行后才可从交叉编译提升到运行支持。TLS、移动端、BSD 的缺口须单列，不挪用其他平台结果。
+5. **性能与接口**：公布可复现的输入、硬件、编译器、选项和限额。在稳态、过载、频繁建连断连与取消下测量延迟分布、吞吐量、CPU、分配和峰值内存。以相同负载对比适当基线，不从协程语法或接口外形推断性能。考虑稳定化或增加协议族前，先运行独立客户端和服务端示例并审查接口是否清晰。
 
-## Implementation history, not readiness certification
+契约与证据齐备后，使用方迁移和公开发布还须分别审批。不承诺兼容旧 Aria 接口或与其他库的功能逐项对齐。
 
-The following records implementation milestones. Test counts are historical
-snapshots, not current totals or evidence of complete protocol/lifecycle safety.
+<a id="implementation-history-not-readiness-certification"></a>
 
-**Stage 1 — seams.** Error model, `Task<T>`, `Buffer`, executor and stream
-concepts, warning policy, layering discipline, CI across C++20/C++23 and
-sanitizers.
+## 实现沿革，不作就绪证明
 
-**Stage 2 — the loop.** `EventLoop` with three backends (kqueue, epoll, IOCP),
-completion-shaped `read`/`write`, timers, cross-thread `post`, and a
-`platform.hpp` that is the single home for platform detection. CI now builds
-and *runs* tests on all three backends, and cross-compiles for iOS and Android.
+以下计数仅为历史快照，不是当前总数，也不证明协议或生命周期已完全安全。
 
-The historical local kqueue run recorded 118 checks across C++20, C++23 and
-ASan/UBSan. Desktop epoll/IOCP runtime coverage comes from CI, not that local
-run; native Windows IOCP additionally has local Release runtime evidence from
-the 2026-10-26 snapshot (MSVC VS2026 and UCRT64 MinGW, see the verification
-snapshots). Neither the check count nor the existence of a CI job establishes
-current revision health or full backend lifecycle correctness.
+**阶段 1：基础接口。** 引入错误模型、`Task<T>`、`Buffer`、执行器与流概念、警告策略和分层约束。当时 CI 覆盖 C++20/C++23 和 Sanitizer。
 
-**Stage 3 — the parser.** Incremental, strict HTTP/1.1 request parsing:
-`message.hpp` (HTTP message types, subject to review for future protocol reuse),
-`limits.hpp` (parser bounds), and a parser whose test suite is mostly published
-smuggling vectors. 119 checks, and the byte-at-a-time tests assert that network
-slicing cannot change the parse.
+**阶段 2：事件循环。** `EventLoop` 支持 kqueue、epoll、IOCP 后端，提供完成式 `read` / `write`、计时器、跨线程 `post`。`platform.hpp` 统一检测平台。CI 在三个后端构建并运行测试，另为 iOS、Android 交叉编译。本地 kqueue 历史运行在 C++20、C++23 与 ASan/UBSan 下共记录 118 项检查。桌面 epoll/IOCP 运行覆盖来自 CI；原生 Windows IOCP 另有 2026-10-26 的 MSVC VS2026 和 UCRT64 MinGW 本地 Release 证据。检查数和 CI 作业本身都不能证明当前版本健康或后端生命周期完全正确。
 
-**Stage 4 — TCP.** `Endpoint`, `Listener`, `Socket`, `connect`, and an explicit
-exclusive-bind policy. `ListenOptions::exclusive` expresses the intent to
-reject a second bind to an occupied endpoint; each backend must implement and
-test that intent using its platform's socket options. `SO_REUSEADDR` has
-platform-specific semantics, so copying the option name is not a portable
-contract. Existing loopback tests are evidence for their tested configurations,
-not a proof covering every platform, address family and socket option mix.
+**阶段 3：解析器。** 严格增量解析 HTTP/1.1 请求。`message.hpp` 定义 HTTP 报文类型，其他协议复用前须评审；`limits.hpp` 规定解析上限。119 项检查主要来自已公开的请求走私测试向量，逐字节测试断言网络分片不改变解析结果。
 
-This milestone first exercised the Windows socket path in these tests. The
-event-loop tests used `socketpair()`, which Winsock lacks, so every socket case
-had been skipped there and IOCP's read/write path had never run. Loopback TCP
-runs everywhere, and it immediately found two bugs unreachable from a macOS
-machine — see "What CI found" above.
+**阶段 4：TCP。** 引入 `Endpoint`、`Listener`、`Socket`、`connect` 与显式独占绑定策略。`ListenOptions::exclusive` 表达拒绝第二次绑定已占用端点的意图。各后端须按平台选项分别实现和验证，不能直接照搬语义各异的 `SO_REUSEADDR`。回环结果不覆盖所有平台、地址族和选项组合。此前事件循环测试依赖 Winsock 不提供的 `socketpair()`，Windows 套接字用例全部跳过。跨平台 TCP 回环首次跑到 IOCP 读写路径，随即发现上文两处 Windows 错误码问题。
 
-**Stage 5 — a working server.** Response serialisation and `serve_connection`,
-generic over the stream. The stack runs end to end over a real socket. Three
-rules live in the loop rather than in handlers, because breaking any of them
-corrupts the *next* request rather than the current one: the body is always
-drained, one response per request with one framing, and a HEAD response
-carries its Content-Length but no bytes.
+**阶段 5：可运行的服务器。** 响应序列化与泛型 `serve_connection` 在真实套接字上贯通。连接循环统一执行三条规则，避免破坏下一请求：排空正文、每个请求只发一个采用单一分帧方式的响应、HEAD 响应带 Content-Length 但不发正文字节。
 
-An API defect surfaced here and is worth recording, because it is the kind
-only an integration reveals: `ParseStep::need_more` meant both "out of bytes"
-and "state advanced, call me again". A caller cannot tell those apart, so the
-connection loop read from the socket while the buffer still held a complete
-request, hit eof, and closed. The parser now advances its own state machine
-and `need_more` means exactly one thing. **A state machine must not export an
-ambiguous "try again".**
+集成时发现 `ParseStep::need_more` 曾同时表示“字节不足”和“状态已推进，请再调用”。调用方无法区分，导致缓冲已有完整请求时仍从套接字读取，遇 EOF 后关闭连接。现由解析器自行推进状态机，`need_more` 只表示还需字节。
 
-**TLS/HTTPS foundation.** Optional `Mira::tls` (OpenSSL 3) depends on core,
-not on TCP or HTTP. A bounded memory BIO pair separates synchronous TLS state
-transitions from asynchronous ciphertext reads/writes. No SSL socket BIO or
-`SSL_set_fd` is used; IOCP and POSIX therefore share the same TLS pump.
+**TLS/HTTPS 基础。** 当时可选的 `Mira::tls`（OpenSSL 3）只依赖核心，不依赖 TCP 或 HTTP。有界内存 BIO 对将同步 TLS 状态转换与异步密文读写分开。不用 SSL 套接字 BIO 或 `SSL_set_fd`，IOCP 与 POSIX 因此共用 TLS 驱动循环。
 
-Client verification is mandatory: trusted chain plus DNS/IP identity; DNS
-connections also send SNI. TLS 1.2 is the minimum. OpenSSL errors are classified
-immediately on the calling thread before any suspension. Fatal errors poison
-the session, and ciphertext EOF without close_notify is truncation. Shutdown
-sends and flushes only the local close_notify; it does not certify a two-way
-shutdown. Context lifetime is retained by SSL; the borrowed transport and spans
-must remain alive. The stream also borrows its explicitly supplied EventLoop.
-After handshake, one read and one write may overlap on that loop thread; same-
-direction calls and overlapping handshake/shutdown are rejected. SSL calls stay
-synchronous and serialized, while ciphertext read/write operations use separate
-bounded buffers. Each request owns a cancellable deadline timer. A deadline
-change never cancels and resubmits wire I/O: IOCP cancellation can hide bytes
-already transferred. Terminal failures permanently stop both directions. Reads
-wait only for output they generated, not unrelated backpressured application
-writes; TLS 1.3 KeyUpdate and WSS duplex have dedicated regression coverage.
+- 客户端强制校验信任链及 DNS/IP 身份；DNS 连接还发送 SNI。最低 TLS 1.2。在调用线程首次挂起前立即分类 OpenSSL 错误。致命错误使会话失效，未收到 close_notify 就遇到密文 EOF 视为截断。关闭只发送并刷出本地 close_notify，不证明双方已完成关闭。
+- SSL 保持上下文存活。借用的传输、区间视图和显式传入的 EventLoop 须保持有效。握手后循环线程可重叠一读一写，拒绝同向并发及重叠握手/关闭。SSL 调用同步串行，密文读写分别使用有界缓冲。每个请求拥有可取消的截止计时器，修改时限不会取消重提底层 I/O，以免 IOCP 隐藏已传输字节。终止性错误永久停止双向操作。读只等待自身产生的输出，不等待无关且受背压的应用写。TLS 1.3 KeyUpdate 和 WSS 双工有专门回归。
+- 测试在运行时生成私有 CA、证书和密钥，不提交私钥。HTTPS 复用原 HTTP 循环，覆盖可信/不可信链、DNS/IP 身份不符、加密短读写、大载荷、正常关闭和 TCP 截断。可选 TLS CI 与无依赖构建分开。移动基础库交叉编译、iOS 宿主机冒烟和未签名应用构建不等于实际执行；2026-10-26 模拟器快照补上 TLS/H2/H3 运行证据，仍不含真机。BSD 无专用 CI。
+- 同期修复把请求首部未读完时的 EOF 误判为空闲断开的问题，拒绝零读取分块配置。HTTP/1 还提供流式 RequestBodyReader，H2/H3 提供有界增量输出正文。
 
-Tests generate fresh private CA/certificate/key fixtures at runtime; no private
-keys are committed. HTTPS exercises the existing HTTP loop unchanged, with
-trusted/untrusted chains, DNS and IP identity mismatches, short encrypted I/O,
-large payloads, orderly close and truncated TCP. The optional TLS CI matrix is
-separate from the dependency-free build. Mobile base-library cross-compilation
-and iOS host smoke/unsigned app builds alone are not runtime validation.
-The 2026-10-26 simulator snapshot above adds actual mobile TLS/H2/H3 execution;
-physical-device evidence is still not claimed.
-BSD also has no dedicated CI evidence.
+**结构化任务。** `TaskScope` 接管任务并立即启动、只汇合一次、及时回收子任务帧、协作停止，全部子任务结束后传播首个异常。检查对空任务的等待；受跟踪的 `yield` 在循环关闭时恢复。
 
-This integration also fixes HTTP EOF before the end of a partial request head
-being mistaken for idle disconnect, and rejects a zero read-chunk policy.
-HTTP/1 also provides a streaming RequestBodyReader; H2/H3 expose bounded incremental outbound bodies.
+**逐操作取消与截止时间。** 操作 ID 永不复用，计时器可取消且不再保存等待器地址。每项 `core` 操作接受停止令牌和绝对截止时间，统一判定一次结果。修复了 `run_once` 重新启用唤醒管道失败时遗留已取出操作的问题，也统一了两份 HTTP 语法。选项贯穿传输、TLS 和 HTTP；TLS 用独立计时器限制应用请求而不转给密文 I/O。UDP 和系统解析等待复用同一机制。取消系统解析等待不中断 getaddrinfo；工作线程持有的状态可在等待结束后存活，不持有循环。
 
-**Structured task foundation.** `TaskScope` adds immediate owned spawn, one-shot
-join, prompt child-frame reclamation, cooperative stop and first-exception
-propagation after all children finish. Empty-task await is checked; tracked
-`yield` resumes during loop shutdown.
+早期取消基线启用 TLS 时注册 8 套常规测试（`core`、`event_loop`、`task_scope`、`transport`、`http_parser`、`http_server`、`http_end_to_end`、`tls_https`），关闭 TLS 时 7 套。另有 8 项 CTest 各在独立进程中触发一次契约违规，要求退出码与终止处理器指定值完全一致，防止普通崩溃冒充主动终止：
 
-**Per-operation cancellation and deadlines.** Operations gained never-reused
-identities, timers became cancellable and stopped holding awaiter addresses,
-and every `core` operation accepts a stop token and an absolute deadline with a
-single resolution point. Destroying a started, unfinished `Task`, and
-destroying or re-entering a dispatching loop, both became terminating refusals
-rather than undefined behaviour. Two bugs that were live before this work also
-went: `run_once` stranded already-extracted operations when re-arming its
-wake-up pipe failed, and the HTTP grammar existed as two independent copies.
-Options now reach transport, TLS and HTTP; TLS enforces application deadlines
-with its own timers rather than forwarding them to ciphertext I/O. UDP and
-system resolver waits use the same cancellation/deadline foundation. Cancelling a system
-resolver wait does not interrupt getaddrinfo; worker-owned state outlives the
-wait without retaining the loop.
+- `task_scope_pending-destruction`、`task_scope_unobserved-failure`、`task_scope_abandoned-join`、`task_scope_unstarted-join`；
+- `task_contract_sync-get-suspended`、`task_contract_abandoned-awaiter`；
+- `event_loop_destroy-during-dispatch`、`event_loop_reentrant-run-once`。
 
-The earlier cancellation baseline registered eight regular suites with TLS (`core`,
-`event_loop`, `task_scope`, `transport`, `http_parser`, `http_server`,
-`http_end_to_end`, `tls_https`), or seven without TLS. Eight additional CTests
-run a single contract violation each in its own process and require the exact
-exit code the terminate handler installs, so that an ordinary crash cannot pass
-as a deliberate fail-fast: `task_scope_pending-destruction`,
-`task_scope_unobserved-failure`, `task_scope_abandoned-join`,
-`task_scope_unstarted-join`, `task_contract_sync-get-suspended`,
-`task_contract_abandoned-awaiter`, `event_loop_destroy-during-dispatch` and
-`event_loop_reentrant-run-once`. Totals are **16 CTests with TLS and 15
-without**; registration counts do not assert that this revision has passed
-them.
+合计启用 TLS 时 16 项，关闭时 15 项。注册数不表示本修订版已经通过。
 
-**Known lifecycle limits.** Destroying a started, unfinished `Task` now
-terminates instead of being undefined, and so does destroying, replacing or
-re-entering the loop while it is dispatching a batch. Both are refusals, not
-recoveries: the loop cannot make either safe by itself, so it says so loudly
-instead of continuing into a use-after-free.
+**生命周期限制。** 销毁已启动但未完成的 `Task`（包括仍在等待的父 `Task`），或在批次分发期间销毁、替换、重入循环，都会终止进程。这是拒绝不安全操作而非恢复，避免释放后继续使用。Windows 取消最初只有 CI 证据，2026-10-26 本地 MSVC VS2026、UCRT64 MinGW 原生 Release 才补上取消套件与 H3 回环长稳测试。IOCP 取消读写仍可能丢弃已移动字节，连接不能复用。跨层支持取消不等于已证明生产就绪或完全安全。
 
-Cancellation now reaches every layer, but two limits are worth stating plainly.
-The Windows half has native Release runtime evidence from the 2026-10-26 local
-runs (MSVC VS2026 and UCRT64 MinGW, including the cancellation suites and an
-H3 loopback soak); before that snapshot it had CI only. A cancelled read
-or write on IOCP can discard bytes the kernel had already moved, so that
-connection is finished — a caller that reuses it reads a stream with a hole in
-it. This foundation is neither production-readiness nor a complete
-cancellation-safety claim.
-
-**Remaining work, not a phase-one scope exemption.** UDP, asynchronous system
-resolution, HTTP/1 client, HTTP/2 engines and request-body streaming exist.
-QUIC/HTTP3 have real UDP scheduling, CID-routed multi-client dispatchers,
-closing/draining protection and optional Retry source-address validation.
-Opt-in validated migration, bounded ticket resumption, raw-QUIC early data and
-H2/H3 Extended CONNECT now exist, with the boundaries described above.
-Physical-device protocol evidence, native OS trust-store integration and
-process-wide memory bounds remain incomplete; simulator protocol acceptance
-is recorded separately above. `LoopGroup` supplies independent
-thread-affine loops, not concurrent pumping of one loop.
-mTLS policy is available on `tls::Context`; protocol queue and payload
-budgets are not hard process-RSS bounds.
-Judge the current tested snapshot by the repository's own CI and tests rather
-than the historical counts above.
+**仍需验收的范围。** 已有 UDP、异步系统解析、HTTP/1 客户端、HTTP/2 引擎、流式请求正文。QUIC/HTTP3 已具备真实 UDP 调度、按 CID 路由的多客户端分发器、关闭与排空保护、可选 Retry 源地址校验，以及上文的路径验证迁移、有界票据恢复、原始 QUIC 早期数据和 H2/H3 扩展 CONNECT。真机协议证据、原生系统信任库集成和进程级内存上限仍不完整。`LoopGroup` 提供绑定各自线程的独立循环，不并发驱动单个循环。`tls::Context` 提供 mTLS 策略；协议队列和载荷预算不是进程 RSS 硬上限。判断当前实测状态请看对应版本的 CI 与测试，而非历史计数。
