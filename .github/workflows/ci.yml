@@ -529,7 +529,7 @@ jobs:
           -DMIRA_ENABLE_HTTP3=ON -DMIRA_BUILD_BENCH=ON
           -DCMAKE_INSTALL_INCLUDEDIR=include/mira-sdk
       - name: Build
-        run: python scripts/ci/dependency_session.py -- cmake --build build/protocols --parallel
+        run: python scripts/ci/dependency_session.py -- cmake --build build/protocols --parallel 2
       - name: Build independent HTTP3 curl from the selected protocol graph
         run: python3 scripts/ci/build_interop_curl.py --environment build/protocols/forgedeps-environment.json
       - name: Report independent HTTP/3 client
@@ -593,7 +593,7 @@ jobs:
       - name: Build and test HTTP3-only (Linux)
         if: runner.os == 'Linux'
         run: |
-          python scripts/ci/dependency_session.py -- cmake --build build/http3-only --parallel
+          python scripts/ci/dependency_session.py -- cmake --build build/http3-only --parallel 2
           python scripts/ci/dependency_session.py -- ctest --no-tests=error --test-dir build/http3-only --output-on-failure
           python scripts/ci/dependency_session.py -- python scripts/ci/check_install_consumer.py --build-dir build/http3-only --expect-http3-only
 
