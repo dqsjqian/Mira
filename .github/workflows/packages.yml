@@ -25,25 +25,24 @@ env:
 
 jobs:
   package:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: macos,         os: xcode-27 }
-          - { target: ios,           os: xcode-27 }
-          - { target: iossimulator,  os: xcode-27 }
-          - { target: android,       os: ubuntu-26.04 }
-          - { target: linux,         os: ubuntu-26.04, container: gcc:16 }
-          - { target: windows-msvc,  os: windows-2025-vs2026 }
-          - { target: windows-mingw, os: windows-2025-vs2026 }
+          # macOS runners are scarce, so one of them builds every Apple target.
+          - { name: apple,         os: xcode-27, targets: macos ios iossimulator }
+          - { name: android,       os: ubuntu-26.04 }
+          - { name: linux,         os: ubuntu-26.04, container: gcc:16 }
+          - { name: windows-msvc,  os: windows-2025-vs2026 }
+          - { name: windows-mingw, os: windows-2025-vs2026 }
     container:
       image: ${{ matrix.container || '' }}
     defaults:
       run:
-        shell: ${{ matrix.target == 'windows-mingw' && 'msys2 {0}' || 'bash' }}
+        shell: ${{ matrix.name == 'windows-mingw' && 'msys2 {0}' || 'bash' }}
     steps:
       # The published revision is compared with Git, so both the native and the
       # MSYS2 client must see the files exactly as they were committed.
@@ -63,14 +62,14 @@ jobs:
         if: runner.os == 'macOS'
         run: .github/scripts/select-xcode.sh
       - name: Install the pinned NDK
-        if: matrix.target == 'android'
+        if: matrix.name == 'android'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        if: matrix.target == 'windows-msvc'
+        if: matrix.name == 'windows-msvc'
       - name: Install the UCRT64 toolchain
-        if: matrix.target == 'windows-mingw'
+        if: matrix.name == 'windows-mingw'
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
@@ -94,49 +93,37 @@ jobs:
           echo "FORGEDEPS_HOME=$RUNNER_TEMP/forgedeps" >> "$GITHUB_ENV"
           echo "PACKAGE_PYTHON=$python" >> "$GITHUB_ENV"
           git config --global --add safe.directory '*'
-      - name: Build the package
+      - name: Build each package and use it from an independent project
         run: |
-          "$PACKAGE_PYTHON" -m forgerecipes.publish build mira --target ${{ matrix.target }} --output dist
-      - name: Use it from an independent project
+          for target in ${{ matrix.targets || matrix.name }}; do
+            "$PACKAGE_PYTHON" -m forgerecipes.publish build mira --target "$target" --output dist
+            "$PACKAGE_PYTHON" -m forgerecipes.publish verify mira --target "$target" \
+              --packages dist --project tests/package --work "$RUNNER_TEMP/consumer-$target"
+          done
+      # Clang with the same libstdc++ links the GCC package, so Linux needs only one.
+      # The unpacked directories are also used without ForgeDeps here.
+      - name: Link the GCC package with Clang
+        if: matrix.container
         run: |
-          "$PACKAGE_PYTHON" -m forgerecipes.publish verify mira --target ${{ matrix.target }} \
-            --packages dist --project tests/package --work "$RUNNER_TEMP/consumer"
+          apt-get install -y --no-install-recommends gnupg
+          ln -s /usr/bin/env /usr/local/bin/sudo  # the script expects a hosted runner
+          .github/scripts/install-llvm.sh
+          mkdir sdk && tar xzf dist/mira-*.tar.gz -C sdk --strip-components=1
+          cmake -S tests/package -B build/clang -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-$LLVM_VERSION -DCMAKE_CXX_COMPILER=clang++-$LLVM_VERSION \
+            "-DCMAKE_CXX_FLAGS=--gcc-install-dir=$(dirname "$(/usr/local/bin/g++ -print-libgcc-file-name)")" \
+            -DCMAKE_PREFIX_PATH="$(ls -d "$PWD"/sdk/*/ | tr '\n' ';')" -DOPENSSL_USE_STATIC_LIBS=ON
+          cmake --build build/clang
+          ctest --test-dir build/clang --output-on-failure --no-tests=error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-${{ matrix.target }}
+          name: package-${{ matrix.name }}
           path: dist/mira-*
           if-no-files-found: error
 
-  # Clang with the same libstdc++ links the GCC package, so Linux needs only one.
-  # The unpacked directories are also used without ForgeDeps here.
-  clang-consumer:
-    needs: package
-    runs-on: ubuntu-26.04
-    container: gcc:16
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up GCC 16's standard library and LLVM 23
-        run: |
-          .github/scripts/setup-gcc-container.sh gnupg
-          ln -s /usr/bin/env /usr/local/bin/sudo  # the script expects a hosted runner
-          .github/scripts/install-llvm.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: package-linux
-          path: dist
-      - name: Build and test with Clang
-        run: |
-          mkdir sdk && tar xzf dist/mira-*.tar.gz -C sdk --strip-components=1
-          prefixes=$(ls -d "$PWD"/sdk/*/ | tr '\n' ';')
-          cmake -S tests/package -B build/clang -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$prefixes" -DOPENSSL_USE_STATIC_LIBS=ON \
-            "-DCMAKE_CXX_FLAGS=--gcc-install-dir=$(dirname "$(/usr/local/bin/g++ -print-libgcc-file-name)")"
-          cmake --build build/clang
-          ctest --test-dir build/clang --output-on-failure --no-tests=error
-
   draft-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [package, clang-consumer]
+    needs: package
     runs-on: ubuntu-26.04
     permissions:
       contents: write
