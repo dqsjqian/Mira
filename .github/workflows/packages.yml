@@ -95,10 +95,11 @@ jobs:
           git config --global --add safe.directory '*'
       - name: Build each package and use it from an independent project
         run: |
+          # build/ is ignored by Git: the checkout must stay clean for the next target.
           for target in ${{ matrix.targets || matrix.name }}; do
-            "$PACKAGE_PYTHON" -m forgerecipes.publish build mira --target "$target" --output dist
+            "$PACKAGE_PYTHON" -m forgerecipes.publish build mira --target "$target" --output build/dist
             "$PACKAGE_PYTHON" -m forgerecipes.publish verify mira --target "$target" \
-              --packages dist --project tests/package --work "$RUNNER_TEMP/consumer-$target"
+              --packages build/dist --project tests/package --work "$RUNNER_TEMP/consumer-$target"
           done
       # Clang with the same libstdc++ links the GCC package, so Linux needs only one.
       # The unpacked directories are also used without ForgeDeps here.
@@ -108,7 +109,7 @@ jobs:
           apt-get install -y --no-install-recommends gnupg
           ln -s /usr/bin/env /usr/local/bin/sudo  # the script expects a hosted runner
           .github/scripts/install-llvm.sh
-          mkdir sdk && tar xzf dist/mira-*.tar.gz -C sdk --strip-components=1
+          mkdir sdk && tar xzf build/dist/mira-*.tar.gz -C sdk --strip-components=1
           cmake -S tests/package -B build/clang -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-$LLVM_VERSION -DCMAKE_CXX_COMPILER=clang++-$LLVM_VERSION \
             "-DCMAKE_CXX_FLAGS=--gcc-install-dir=$(dirname "$(/usr/local/bin/g++ -print-libgcc-file-name)")" \
@@ -118,7 +119,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package-${{ matrix.name }}
-          path: dist/mira-*
+          path: build/dist/mira-*
           if-no-files-found: error
 
   draft-release:
