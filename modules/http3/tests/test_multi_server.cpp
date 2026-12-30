@@ -26,6 +26,10 @@ void check(bool value, const char* message) {
 }
 std::uint64_t now() { return quic::detail::now_ns(); }
 
+#if defined(_MSC_VER) && !defined(__clang__)
+// MSVC cannot emit the tail calls that this large coroutine needs at /O2 (C4737).
+#pragma optimize("", off)
+#endif
 Task<void> run(EventLoop& loop, const char* certificate, const char* key) {
     auto socket = require(transport::udp::Socket::bind(loop, Endpoint::loopback(0)));
     auto local = require(socket.local_endpoint());

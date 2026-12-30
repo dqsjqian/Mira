@@ -15,6 +15,7 @@
 
 - 随配方构建的 OpenSSL 以系统的 `/etc/ssl` 为默认信任目录，不再指向构建机上的私有路径；macOS 与 Linux 不设 `SSL_CERT_FILE` 也能校验公网证书。`SSL_CERT_FILE` 和 `SSL_CERT_DIR` 仍优先生效。
 - TLS 与 QUIC 静态库不再内嵌构建机的源码路径。
+- MSVC 下随配方构建的 nghttp2 改用所选运行库。此前它固定为 `/MT`，链接 HTTP/2 的程序会混入两套 C 运行库（LNK4098）。
 - iOS 与 Android 交叉编译能直接找到锁定的 OpenSSL 等依赖，无需逐个指定路径。
 
 ### 变更
