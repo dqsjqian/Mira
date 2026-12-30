@@ -64,7 +64,8 @@ def main():
                         'CMAKE_SHARED_LINKER_FLAGS', 'CMAKE_STATIC_LINKER_FLAGS',
                         'CMAKE_OSX_ARCHITECTURES', 'CMAKE_OSX_SYSROOT', 'CMAKE_OSX_DEPLOYMENT_TARGET',
                         'CMAKE_SYSROOT', 'CMAKE_MSVC_RUNTIME_LIBRARY')
-        options = [f'-D{name}={settings[name]}' for name in option_names if name in settings]
+        # Defined but empty is not a default: CMAKE_MSVC_RUNTIME_LIBRARY= selects /MT.
+        options = [f'-D{name}={settings[name]}' for name in option_names if settings.get(name)]
         options.extend(recipe.options)
         options.append('-DCMAKE_INSTALL_LIBDIR=lib')
         quote = subprocess.list2cmdline if os.name == 'nt' else shlex.join

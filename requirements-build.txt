@@ -1,3 +1,3 @@
 # Install with the same interpreter used for the build entry point.
 forgedeps @ git+https://github.com/dqsjqian/ForgeDeps.git@2d2a82d8fd543ffe420d35257836e05428221324
-forgerecipes @ git+https://github.com/dqsjqian/ForgeRecipes.git@6f50616ccbea09d61004fbdc7ca99ca8520aefee
+forgerecipes @ git+https://github.com/dqsjqian/ForgeRecipes.git@0c8ccf96f3e3af746500a4389ac3d85c760de823
