@@ -71,7 +71,7 @@ count_bytes(Mira::client::HttpClient& client, std::string url, std::stop_token s
 
 ## HTTPS
 
-启用 `MIRA_ENABLE_TLS`，请求 `client_tls` 组件并链接 `Mira::client_tls`。工厂持有独立的信任配置，不能跨客户端借用连接。以下函数从显式 CA 文件构造 HTTPS 客户端；不传文件时，使用 OpenSSL 的默认信任路径，不代表系统钥匙串。
+启用 `MIRA_ENABLE_TLS`，请求 `client_tls` 组件并链接 `Mira::client_tls`。工厂持有独立的信任配置，不能跨客户端借用连接。以下函数从显式 CA 文件构造 HTTPS 客户端；不传文件时，macOS 与 Linux 使用 OpenSSL 的默认信任路径，Windows 读取系统根证书；`SSL_CERT_FILE`、`SSL_CERT_DIR` 可覆盖。这不等同于钥匙串等系统原生策略。
 
 ```cpp
 #include <mira/client/https.hpp>

@@ -1,5 +1,7 @@
 #include "check.hpp"
+#include "default_trust.hpp"
 #include "mira/http/connection.hpp"
+#include "mira/core/platform.hpp"
 #include "mira/core/task_scope.hpp"
 #include "mira/tls/context.hpp"
 #include "mira/tls/error.hpp"
@@ -13,6 +15,7 @@
 #include <coroutine>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <source_location>
 #include <ctime>
 #include <filesystem>
@@ -3240,6 +3243,75 @@ void test_configuration(const Certificates& certificates) {
     CHECK(handshake_contexts(*local_server, *default_trust).client_error == tls::Errc::certificate_verify_failed);
 }
 
+// Restores the caller's value: later cases must see the original trust settings.
+class ScopedEnvironment {
+public:
+    ScopedEnvironment(const char* name, const std::string& value) : name_(name), previous_(read(name)) {
+        assign(value.c_str());
+    }
+    ~ScopedEnvironment() { assign(previous_ ? previous_->c_str() : nullptr); }
+    ScopedEnvironment(const ScopedEnvironment&) = delete;
+    ScopedEnvironment& operator=(const ScopedEnvironment&) = delete;
+
+private:
+    static std::optional<std::string> read(const char* name) {
+#if MIRA_PLATFORM_WINDOWS
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, name) != 0 || !value) return std::nullopt;
+        std::string copy(value);
+        std::free(value);
+        return copy;
+#else
+        const char* value = std::getenv(name);
+        return value ? std::optional<std::string>(value) : std::nullopt;
+#endif
+    }
+    void assign(const char* value) const {
+#if MIRA_PLATFORM_WINDOWS
+        _putenv_s(name_, value ? value : "");
+#else
+        if (value) ::setenv(name_, value, 1);
+        else ::unsetenv(name_);
+#endif
+    }
+    const char* name_;
+    std::optional<std::string> previous_;
+};
+
+int loaded_anchors() {
+    const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> context{SSL_CTX_new(TLS_method()), SSL_CTX_free};
+    require(context != nullptr);
+    require(Mira::detail::load_default_trust(context.get()));
+    auto* objects = X509_STORE_get1_objects(SSL_CTX_get_cert_store(context.get()));
+    require(objects != nullptr);
+    const int count = sk_X509_OBJECT_num(objects);
+    sk_X509_OBJECT_pop_free(objects, X509_OBJECT_free);
+    return count;
+}
+
+void test_default_trust(const Certificates& certificates) {
+    test::section("Default trust anchors and SSL_CERT_FILE");
+#if MIRA_PLATFORM_WINDOWS
+    // Every supported Windows release ships server-authentication roots.
+    CHECK(loaded_anchors() > 0);
+#endif
+    auto server = tls::Context::server(certificates.server, certificates.key);
+    require(server.has_value());
+    {
+        // An explicit file replaces the defaults, including the Windows system store.
+        const ScopedEnvironment file(X509_get_default_cert_file_env(), certificates.ca);
+        const ScopedEnvironment directory(X509_get_default_cert_dir_env(), certificates.directory.string());
+        CHECK(loaded_anchors() == 1);
+        auto client = tls::Context::client();
+        require(client.has_value());
+        CHECK(handshake_contexts(*server, *client).complete);
+    }
+    auto client = tls::Context::client();
+    require(client.has_value());
+    CHECK(handshake_contexts(*server, *client).client_error == tls::Errc::certificate_verify_failed);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -3272,6 +3344,7 @@ int main(int argc, char** argv) {
         Certificates certificates;
         certificates.create();
         test_configuration(certificates);
+        test_default_trust(certificates);
         test_early_data(certificates);
         test_early_replay(certificates);
         test_early_cancellation(certificates);

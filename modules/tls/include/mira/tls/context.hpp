@@ -19,8 +19,9 @@ using Mira::MemoryReplayStore;
 class Engine;
 
 /// TLS configuration snapshots. Clients always verify the chain and peer identity,
-/// with a TLS 1.2 minimum. Empty ca_file uses OpenSSL default trust paths, not the
-/// native keychain. reload_server atomically replaces the snapshot for new engines;
+/// with a TLS 1.2 minimum. Empty ca_file uses OpenSSL default trust paths, and on
+/// Windows the system root store, never the native verifier. SSL_CERT_FILE and
+/// SSL_CERT_DIR replace those defaults on every platform. reload_server atomically replaces the snapshot for new engines;
 /// existing engines retain the generation captured at creation.
 class Context {
 public:
@@ -95,7 +96,7 @@ public:
 
     /// Client trust and optional mTLS identity configuration.
     struct ClientConfig {
-        /// Empty = OpenSSL default trust paths.
+        /// Empty = OpenSSL default trust paths; on Windows, the system root store.
         std::string_view ca_file{};
         /// Single ALPN; empty together with protocols disables ALPN.
         std::string_view protocol{};

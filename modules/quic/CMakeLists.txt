@@ -26,6 +26,9 @@ add_library(Mira::quic ALIAS mira_quic)
 target_include_directories(mira_quic PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(mira_quic PUBLIC cxx_std_23)
 target_link_libraries(mira_quic PUBLIC Mira::transport PRIVATE mira_ngtcp2_ossl $<BUILD_INTERFACE:Mira::warnings>)
+# Default client trust is shared with the TLS module's private header.
+target_include_directories(mira_quic PRIVATE ${PROJECT_SOURCE_DIR}/modules/tls/src)
+target_compile_definitions(mira_quic PRIVATE OPENSSL_NO_FILENAMES)
 set_target_properties(mira_quic PROPERTIES OUTPUT_NAME Mira-quic
     VERSION ${PROJECT_VERSION} EXPORT_NAME quic)
 if(COMMAND mira_install_module)

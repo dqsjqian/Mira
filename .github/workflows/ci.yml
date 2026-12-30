@@ -20,6 +20,9 @@ concurrency:
 #   AppleClang  the newest released Xcode on the xcode-27 image (macOS 27)
 #   Android     NDK r30
 #   MinGW-w64   MSYS2 UCRT64, packages updated at job start (GCC 16)
+#
+# Only Release is built and published. The sanitizer and fuzz jobs use
+# RelWithDebInfo: they need symbols, and they check code rather than ship it.
 env:
   # The CI scripts print UTF-8 diagnostics; a Windows console defaults
   # to cp1252 and raises UnicodeEncodeError on them.
@@ -101,41 +104,13 @@ jobs:
         if: matrix.llvm
         run: .github/scripts/install-llvm.sh
       - name: Configure
-        run: cmake -S . -B build ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Debug -DMIRA_DEPENDENCIES_CONFIGURATION=Debug' || '-DCMAKE_BUILD_TYPE=Debug' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
-      - name: Build
-        run: cmake --build build --parallel --config Debug
-      - name: Test
-        run: ctest --no-tests=error --test-dir build --output-on-failure --build-config Debug
-      - name: Installed package consumer
-        run: python scripts/ci/check_install_consumer.py --build-dir build --config Debug
-
-  # The matrix above builds Windows Debug only, so MSVC Release-only
-  # issues slip through: UCRT headers define _CrtSetReportMode and
-  # _CrtSetReportFile as argument-discarding macros outside _DEBUG,
-  # which tripped C4189 under /WX in Release (fixed by guarding the
-  # loop with _DEBUG). Keep one Windows Release job so that class of
-  # bug is caught by CI instead of by a downstream Windows build.
-  windows-release:
-    needs: discipline
-    runs-on: windows-2025-vs2026
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@v7
-        # Container jobs bring their own interpreter (setup-gcc-container.sh).
-        if: env.VIRTUAL_ENV == ''
-        with:
-          python-version: '3.14'
-      - name: Install forgedeps
-        run: |
-          python -m pip install --break-system-packages -r requirements-build.txt
-          python -m forgedeps init "$RUNNER_TEMP/forgedeps"
-          echo "FORGEDEPS_HOME=$RUNNER_TEMP/forgedeps" >> "$GITHUB_ENV"
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_CONFIGURATION_TYPES=Release -DCMAKE_CXX_STANDARD=23
+        run: cmake -S . -B build ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Release' || '-DCMAKE_BUILD_TYPE=Release' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
       - name: Build
         run: cmake --build build --parallel --config Release
       - name: Test
         run: ctest --no-tests=error --test-dir build --output-on-failure --build-config Release
+      - name: Installed package consumer
+        run: python scripts/ci/check_install_consumer.py --build-dir build --config Release
 
   # TLS is an opt-in module. Keep the dependency-free matrix above as well.
   tls:
@@ -187,26 +162,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "C:/Program Files/OpenSSL-Win64/bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Configure TLS
-        run: python scripts/ci/dependency_session.py -- cmake -S . -B build/tls ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Debug -DMIRA_DEPENDENCIES_CONFIGURATION=Debug' || '-DCMAKE_BUILD_TYPE=Debug' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }} -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON ${{ runner.os == 'Windows' && '-DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON' || '' }}
+        run: python scripts/ci/dependency_session.py -- cmake -S . -B build/tls ${{ runner.os == 'Windows' && '-DCMAKE_CONFIGURATION_TYPES=Release' || '-DCMAKE_BUILD_TYPE=Release' }} -DCMAKE_CXX_STANDARD=${{ matrix.std }} -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON ${{ runner.os == 'Windows' && '-DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON' || '' }}
       - name: Build TLS
-        run: python scripts/ci/dependency_session.py -- cmake --build build/tls --parallel --config Debug
+        run: python scripts/ci/dependency_session.py -- cmake --build build/tls --parallel --config Release
       - name: Build the independent HTTP3 curl artifact on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: python scripts/ci/build_interop_curl.py --environment build/tls/forgedeps-environment.json
       - name: Test TLS and HTTPS
-        run: python scripts/ci/dependency_session.py -- ctest --no-tests=error --test-dir build/tls --output-on-failure --build-config Debug
+        run: python scripts/ci/dependency_session.py -- ctest --no-tests=error --test-dir build/tls --output-on-failure --build-config Release
       - name: Require independent Windows HTTP3 and Retry interoperability
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $curl = (Get-Content build/interop-curl/binary.txt).Trim()
-          python scripts/ci/dependency_session.py --environment build/tls/forgedeps-environment.json --environment build/interop-curl/environment.json -- python scripts/ci/check_h3_interop.py build/tls/Debug/mira_h3_server.exe --strict --curl "$curl"
+          python scripts/ci/dependency_session.py --environment build/tls/forgedeps-environment.json --environment build/interop-curl/environment.json -- python scripts/ci/check_h3_interop.py build/tls/Release/mira_h3_server.exe --strict --curl "$curl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/ci/dependency_session.py --environment build/tls/forgedeps-environment.json --environment build/interop-curl/environment.json -- python scripts/ci/check_h3_interop.py build/tls/Debug/mira_h3_multi_server.exe --multi-retry --strict --curl "$curl"
+          python scripts/ci/dependency_session.py --environment build/tls/forgedeps-environment.json --environment build/interop-curl/environment.json -- python scripts/ci/check_h3_interop.py build/tls/Release/mira_h3_multi_server.exe --multi-retry --strict --curl "$curl"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Installed TLS package and dependency isolation
-        run: python scripts/ci/dependency_session.py -- python scripts/ci/check_install_consumer.py --build-dir build/tls --config Debug
+        run: python scripts/ci/dependency_session.py -- python scripts/ci/check_install_consumer.py --build-dir build/tls --config Release
 
   # Windows is not one toolchain. MSVC covers the IOCP backend above, and the
   # tls job builds it there too — but MinGW GCC is a supported local
@@ -256,7 +231,7 @@ jobs:
           "$MIRA_PYTHON" -m forgedeps init "$RUNNER_TEMP/forgedeps"
           echo "FORGEDEPS_HOME=$RUNNER_TEMP/forgedeps" >> "$GITHUB_ENV"
       - name: Configure with TLS and HTTP3
-        run: $MIRA_PYTHON scripts/ci/dependency_session.py -- cmake -S . -B build/mingw -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON -DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON
+        run: $MIRA_PYTHON scripts/ci/dependency_session.py -- cmake -S . -B build/mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON -DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON
       - name: Build
         run: $MIRA_PYTHON scripts/ci/dependency_session.py -- cmake --build build/mingw --parallel
       - name: Test
@@ -315,7 +290,7 @@ jobs:
           CXXFLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
           LDFLAGS: -fsanitize=address,undefined
         run: >
-          python scripts/ci/dependency_session.py -- cmake -S . -B build/asan -DCMAKE_BUILD_TYPE=Debug
+          python scripts/ci/dependency_session.py -- cmake -S . -B build/asan -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON
           -DMIRA_ENABLE_HTTP2=ON -DMIRA_ENABLE_HTTP3=ON
           -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
@@ -353,7 +328,7 @@ jobs:
       - name: Configure race detection
         shell: bash
         run: >
-          cmake -S . -B build/tsan -DCMAKE_BUILD_TYPE=Debug -DMIRA_BUILD_EXAMPLES=OFF
+          cmake -S . -B build/tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMIRA_BUILD_EXAMPLES=OFF
           ${{ runner.os == 'Linux' && '-DCMAKE_CXX_COMPILER=clang++-23' || '' }}
           -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
       - name: Build focused concurrency tests
@@ -401,7 +376,7 @@ jobs:
           CXXFLAGS: -fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer
           LDFLAGS: -fsanitize=address,undefined,fuzzer-no-link
         run: >
-          python scripts/ci/dependency_session.py -- cmake -S . -B build/fuzz -DCMAKE_BUILD_TYPE=Debug
+          python scripts/ci/dependency_session.py -- cmake -S . -B build/fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DCMAKE_CXX_COMPILER=clang++-23
           -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"
           -DMIRA_BUILD_FUZZERS=ON -DMIRA_ENABLE_WEBSOCKET=ON
@@ -523,7 +498,7 @@ jobs:
       - name: Configure with TLS, HTTP/2 and HTTP/3
         shell: bash
         run: >
-          python scripts/ci/dependency_session.py -- cmake -S . -B build/protocols -DCMAKE_BUILD_TYPE=Debug
+          python scripts/ci/dependency_session.py -- cmake -S . -B build/protocols -DCMAKE_BUILD_TYPE=Release
           -DMIRA_ENABLE_TLS=ON -DMIRA_ENABLE_WEBSOCKET=ON -DMIRA_ENABLE_DNSSEC=ON
           -DMIRA_ENABLE_HTTP2=ON
           -DMIRA_ENABLE_HTTP3=ON -DMIRA_BUILD_BENCH=ON
@@ -588,7 +563,7 @@ jobs:
           set(CMAKE_DISABLE_FIND_PACKAGE_NGHTTP2 TRUE CACHE BOOL "Forbid NGHTTP2 discovery in the HTTP3-only build")
           EOF
           python scripts/ci/dependency_session.py -- cmake -S . -B build/http3-only -C "$RUNNER_TEMP/mira-http3-only.cmake" \
-            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_BUILD_TYPE=Release \
             -DMIRA_ENABLE_HTTP3=ON -DMIRA_ENABLE_HTTP2=OFF -DMIRA_ENABLE_TLS=OFF
       - name: Build and test HTTP3-only (Linux)
         if: runner.os == 'Linux'
@@ -616,7 +591,7 @@ jobs:
           -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64
           -DMIRA_BUILD_TESTS=OFF
       - name: Build all non-TLS libraries (no target OpenSSL configured)
-        run: cmake --build build/ios --config Debug
+        run: cmake --build build/ios --config Release
 
   android:
     needs: discipline

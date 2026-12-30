@@ -8,6 +8,7 @@ target_link_libraries(mira_tls_https_tests PRIVATE
 )
 target_include_directories(mira_tls_https_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/modules/core/tests
+    ${PROJECT_SOURCE_DIR}/modules/tls/src
 )
 add_test(NAME tls_https COMMAND mira_tls_https_tests)
 set_tests_properties(tls_https PROPERTIES TIMEOUT 60)

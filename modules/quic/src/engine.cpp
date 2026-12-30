@@ -1,5 +1,7 @@
 #include "mira/quic/engine.hpp"
 
+#include "default_trust.hpp"
+
 #include <ngtcp2/ngtcp2.h>
 #if NGTCP2_VERSION_NUM < 0x011601
     #error "Mira::quic requires ngtcp2 >= 1.22.1"
@@ -1009,11 +1011,11 @@ Engine::create(Options options, std::span<const std::byte> initial, std::uint64_
             SSL_CTX_set_alpn_select_cb(s->ctx, Impl::select_alpn, nullptr);
     } else {
         SSL_CTX_set_verify(s->ctx, SSL_VERIFY_PEER, nullptr);
-        int trust =
+        const bool trusted =
             s->options.ca_file.empty()
-                ? SSL_CTX_set_default_verify_paths(s->ctx)
-                : SSL_CTX_load_verify_locations(s->ctx, s->options.ca_file.c_str(), nullptr);
-        if (trust != 1) return std::unexpected(quic_error(invalid));
+                ? Mira::detail::load_default_trust(s->ctx)
+                : SSL_CTX_load_verify_locations(s->ctx, s->options.ca_file.c_str(), nullptr) == 1;
+        if (!trusted) return std::unexpected(quic_error(invalid));
     }
     if (s->options.session_cache) {
         auto trust = trust_fingerprint(s->ctx);

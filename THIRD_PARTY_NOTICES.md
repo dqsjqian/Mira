@@ -12,13 +12,13 @@ Mira 自有代码采用 [MIT](LICENSE) 许可。下列依赖各自保留原许�
 
 | 组件 | 用途 | 已核对的许可与源码 |
 |---|---|---|
-| OpenSSL（`libssl`、`libcrypto`） | TLS、WebSocket 密码学原语、QUIC ossl 适配器 | [Apache-2.0](https://openssl-library.org/source/license/)；源码构建锁定 [OpenSSL 4.1.0](https://github.com/openssl/openssl/blob/openssl-4.1.0/LICENSE.txt) |
+| OpenSSL（`libssl`、`libcrypto`） | TLS、WebSocket 密码学原语、QUIC ossl 适配器 | [Apache-2.0](https://openssl-library.org/source/license/)；源码构建锁定 [OpenSSL 4.1.1](https://github.com/openssl/openssl/blob/openssl-4.1.1/LICENSE.txt) |
 | zlib | WebSocket permessage-deflate | [Zlib](https://zlib.net/zlib_license.html)；源码构建锁定 [zlib 1.4](https://github.com/madler/zlib/blob/v1.4/LICENSE) |
 | nghttp2 | HTTP/2 与 HPACK | [MIT，锁定源码 1.71.0-mira.1](https://github.com/dqsjqian/nghttp2/blob/v1.71.0-mira.1/COPYING)（基于上游 1.71.0 的维护分支） |
-| ngtcp2 及其 ossl 适配器 | QUIC 传输与 OpenSSL 集成 | [MIT，锁定源码 1.26.0](https://github.com/ngtcp2/ngtcp2/blob/v1.26.0/COPYING)，另见下方嵌入组件声明 |
+| ngtcp2 及其 ossl 适配器 | QUIC 传输与 OpenSSL 集成 | [MIT，锁定源码 1.27.1](https://github.com/ngtcp2/ngtcp2/blob/v1.27.1/COPYING)，另见下方嵌入组件声明 |
 | nghttp3 | HTTP/3 与 QPACK | [MIT，锁定源码 1.19.0-mira.1](https://github.com/dqsjqian/nghttp3/blob/v1.19.0-mira.1/COPYING)（基于上游 1.19.0 的维护分支），另见下方嵌入组件声明 |
 
-基础核心、传输和 HTTP/1 模块不需要外部协议库。以上依赖由可选模块引入。OpenSSL 3.0 以前的 OpenSSL/SSLeay 双重许可不适用于 OpenSSL 3 或本项目锁定的 4.1.0。
+基础核心、传输和 HTTP/1 模块不需要外部协议库。以上依赖由可选模块引入。OpenSSL 3.0 以前的 OpenSSL/SSLeay 双重许可不适用于 OpenSSL 3 或本项目锁定的 4.1.1。
 
 <a id="embedded-code-in-the-pinned-protocol-libraries"></a>
 
@@ -31,7 +31,7 @@ Mira 自有代码采用 [MIT](LICENSE) 许可。下列依赖各自保留原许�
 | sfparse 结构化字段解析器 | nghttp2 和 nghttp3 库源码 | MIT；见 nghttp3 [锁定的 sfparse 子模块修订版](https://github.com/ngtcp2/sfparse/blob/4b313cfd2e1b389ae632b36dcd50402307289af2/COPYING) |
 | Bjoern Hoehrmann UTF-8 DFA | 两份 sfparse 实现 | MIT 声明内嵌在相应的 `sfparse.c` 源码中 |
 | PCG 随机数生成器 | `ngtcp2_pcg.c` | Apache-2.0 OR MIT；Mira 打包依赖时选择 [MIT](https://github.com/imneme/pcg-c/blob/83252d9c23df9c82ecb42210afed61a7b42402d7/LICENSE-MIT.txt) |
-| Chromium/QUICHE 窗口过滤器 | ngtcp2 1.26.0 之前版本的 `ngtcp2_window_filter.c`，锁定的 1.26.0 源码已不含此文件 | [上游对应修订版的 BSD-3-Clause](https://github.com/google/quiche/blob/5be974e29f7e71a196e726d6e2272676d33ab77d/LICENSE) |
+| Chromium/QUICHE 窗口过滤器 | ngtcp2 1.26.0 之前版本的 `ngtcp2_window_filter.c`，锁定的 1.27.1 源码已不含此文件 | [上游对应修订版的 BSD-3-Clause](https://github.com/google/quiche/blob/5be974e29f7e71a196e726d6e2272676d33ab77d/LICENSE) |
 
 协议依赖构建工具将顶层和嵌套目录中的许可原文、相关源码版权声明安装到其前缀下的 `share/licenses/`，并提供嵌入代码引用的 PCG MIT 和 Chromium BSD 许可原文。munit 等仅供上游测试的组件不参与这些库的构建。
 

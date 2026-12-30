@@ -9,6 +9,7 @@ add_library(mira_core
     src/error.cpp
     src/early_data.cpp
     src/event_loop_common.cpp
+    src/system_roots.cpp
 )
 
 add_library(Mira::core ALIAS mira_core)
@@ -21,7 +22,8 @@ add_library(Mira::core ALIAS mira_core)
 
 if(WIN32)
     target_sources(mira_core PRIVATE src/event_loop_iocp.cpp)
-    target_link_libraries(mira_core PUBLIC ws2_32 mswsock)
+    # crypt32 reads the system's root certificates (src/system_roots.cpp).
+    target_link_libraries(mira_core PUBLIC ws2_32 mswsock crypt32)
     # Keep <windows.h> from defining min/max macros and the kitchen sink.
     target_compile_definitions(mira_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
     set(MIRA_IO_BACKEND "iocp")

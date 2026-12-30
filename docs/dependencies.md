@@ -6,11 +6,11 @@ Mira 和 [Aria](https://github.com/dqsjqian/Aria) 使用相同格式的 [`depend
 
 | 库 | 版本策略 | 锁定版本 | 用途 |
 | --- | --- | --- | --- |
-| OpenSSL | latest | 4.1.0 | TLS、DNSSEC、WebSocket、QUIC |
+| OpenSSL | latest | 4.1.1 | TLS、DNSSEC、WebSocket、QUIC |
 | zlib | latest | 1.4 | WebSocket permessage-deflate |
 | nghttp2 | `1.71.0-mira.1` | [1.71.0-mira.1](https://github.com/dqsjqian/nghttp2/releases/tag/v1.71.0-mira.1) | HTTP/2 报文与 CONNECT 隧道 |
 | nghttp3 | `1.19.0-mira.1` | [1.19.0-mira.1](https://github.com/dqsjqian/nghttp3/releases/tag/v1.19.0-mira.1) | HTTP/3 报文与 CONNECT 隧道 |
-| ngtcp2 | latest | [1.26.0](https://github.com/ngtcp2/ngtcp2/releases/tag/v1.26.0) | QUIC 传输与 OpenSSL 适配器 |
+| ngtcp2 | latest | [1.27.1](https://github.com/ngtcp2/ngtcp2/releases/tag/v1.27.1) | QUIC 传输与 OpenSSL 适配器 |
 
 自动选择会跳过下游的 `-mira.N` 标签，维护分支因此固定版本。发布新版本后须显式更新，原因见 [CONNECT 204](#connect-204)。
 
@@ -30,7 +30,7 @@ python -m forgedeps init /path/to/shared-dependencies
 ```sh
 python3 scripts/dependencies.py update --file dependencies.json
 python3 scripts/dependencies.py update --file dependencies.json --only openssl
-python3 scripts/dependencies.py update --file dependencies.json --only ngtcp2 --version ngtcp2=1.26.0
+python3 scripts/dependencies.py update --file dependencies.json --only ngtcp2 --version ngtcp2=1.27.1
 python3 scripts/dependencies.py resolve --file dependencies.json --offline
 python3 scripts/build.py deps
 ```
@@ -79,6 +79,35 @@ python scripts/ci/build_interop_curl.py --environment build/protocols/forgedeps-
 ```
 
 可执行文件路径记录在 `build/interop-curl/binary.txt`；curl 自身的 `environment.json` 保留所有传递依赖的代次，供持有租约的测试命令使用。
+
+<a id="packages"></a>
+
+## 使用产物包
+
+从 1.7.0 起，[Release](https://github.com/dqsjqian/Mira/releases) 附带预编译产物包和索引 `packages.json`。使用 ForgeDeps 的项目在 `dependencies.json` 的 `mira` 条目加一行，再重新解析：
+
+```json
+"packages": "packages.json"
+```
+
+```sh
+python -m forgedeps resolve --file dependencies.json --update --only mira
+```
+
+锁文件会记录索引的 SHA256，索引再记录每个包的 SHA256。配置时 CMake 逐个说明依赖来自产物包还是源码。
+
+| 包 | 最低系统或工具链 |
+| --- | --- |
+| `macos-arm64-appleclang21` | macOS 13.0 |
+| `ios-arm64`、`iossimulator-arm64` | iOS 15.0 |
+| `android24-arm64` | Android API 24，NDK r30 |
+| `linux-x64-gcc16` | glibc 2.41 |
+| `windows-x64-msvc<版本>` | 同一 `_MSC_VER`；其中的 C 库可用于更新的工具集 |
+| `windows-x64-mingw-ucrt-gcc16` | MSYS2 UCRT64 |
+
+只发布 Release 静态库。Mira 不承诺跨版本二进制兼容，因此每个包只对应一个 Mira 版本；其他编译器、C++ 标准或 ABI 选项自动改用源码。`FORGEDEPS_PACKAGES=off` 始终编译源码，`require` 则在没有可用包时报错。完整规则见 [ForgeDeps 文档](https://github.com/dqsjqian/ForgeDeps/blob/main/docs/PACKAGES.md)。
+
+不使用 ForgeDeps 时，解压后把包内各库目录加入 `CMAKE_PREFIX_PATH`，并在 `find_package(Mira ...)` 中写明所需组件。
 
 ## CONNECT 204
 

@@ -18,6 +18,8 @@ target_link_libraries(mira_tls
     # See modules/core/CMakeLists.txt for why this is wrapped.
     PRIVATE $<BUILD_INTERFACE:Mira::warnings>
 )
+# OpenSSL's allocation macros record __FILE__; keep build paths out of releases.
+target_compile_definitions(mira_tls PRIVATE OPENSSL_NO_FILENAMES)
 set_target_properties(mira_tls PROPERTIES
     OUTPUT_NAME Mira-tls
     VERSION ${PROJECT_VERSION}

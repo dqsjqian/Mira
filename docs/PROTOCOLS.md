@@ -229,7 +229,7 @@ CI 同时覆盖安装包消费与依赖隔离、协议模糊测试、MQTT/mosqui
 
 协议资源预算、取消与任务生命周期的修复及验证边界见[审核记录](AUDIT-2026-09-30.md)。
 
-生产依赖应使用包含安全修复的 OpenSSL。TLS 模块要求 OpenSSL 3.0+，QUIC/HTTP/3 要求 3.5+；仅满足 API 最低版本不代表包含安全补丁。例如 [CVE-2026-35189](https://openssl-library.org/news/vulnerabilities/#CVE-2026-35189) 可由对端 TLS 证书触发，修复见 3.5.9、3.6.5 及这两个分支之后的补丁版本，也可使用已回移该修复的供应商包。CI 从锁定的依赖图构建并校验 OpenSSL 4.1.0。
+生产依赖应使用包含安全修复的 OpenSSL。TLS 模块要求 OpenSSL 3.0+，QUIC/HTTP/3 要求 3.5+；仅满足 API 最低版本不代表包含安全补丁。例如 [CVE-2026-35189](https://openssl-library.org/news/vulnerabilities/#CVE-2026-35189) 可由对端 TLS 证书触发，修复见 3.5.9、3.6.5 及这两个分支之后的补丁版本，也可使用已回移该修复的供应商包。CI 从锁定的依赖图构建并校验 OpenSSL 4.1.1。
 
 <a id="guide-quick-start"></a>
 
@@ -335,7 +335,7 @@ python3 scripts/build.py --build-dir build/ws --tls --websocket
 ### 生产组合补充
 
 - **并发 H2/H3**：`SessionDriver` 以独立收发任务和 QUIC 到期任务驱动同一连接；`ClientSession` 提供有界并发请求。`client::Http2Client` / `Http3Client` 提供每 origin 独立的拥有式多路连接池，拥有各自的传输/安全/会话对象，同源建连去重，`max_origins` / `max_active` 满时显式背压，分别链接 `Mira::client_http2` / `Mira::client_http3`。H2 严格 ALPN=h2，H3 使用固定 peer 的 1-RTT 建连，不隐式降级或重放业务请求。连接因对端 GOAWAY、传输失败或应用异常而无法再开流时即退役，下一次请求重新建连；GOAWAY 前已受理的流在原会话完成，失效的 origin 不再占用其他 origin 的配额。单流取消不取消共享 TLS 读取。`ConnectStream` 搭配该驱动支持一读一写并发；原有自定义 driver 仍保持独占契约。先结束业务任务，再 `stop()` / `join()`，不能析构仍在运行的驱动。
-- **TLS 生产配置**：精确 SNI 多证书路由、完整配置的 mTLS+多 ALPN、`reload_server` 原子发布新快照；每个域/每一代票据隔离。可选本地 CRL 与 OCSP stapling/严格客户端状态校验，不自动联网获取。默认仍是 OpenSSL trust，不冒充原生 Keychain/Windows 信任策略。
+- **TLS 生产配置**：精确 SNI 多证书路由、完整配置的 mTLS+多 ALPN、`reload_server` 原子发布新快照；每个域/每一代票据隔离。可选本地 CRL 与 OCSP stapling/严格客户端状态校验，不自动联网获取。未指定 `ca_file` 时使用 OpenSSL 默认信任路径，Windows 上读取系统根证书；校验始终由 OpenSSL 执行，不等同于 Keychain 或 Windows 原生策略。
 - **解析与 UDP**：系统 Resolver 增加有界正负策略缓存和同查询去重；`dns::query_udp/query_tcp` 是无需后台线程的专用连接查询，TCP fallback 由调用方显式组合。UDP 支持 ASM 组播和 POSIX 包元信息/逐包选源；Windows 非空 ancillary 选项明确不支持。
 - **QUIC**：显式 PMTUD、UDP payload 上限与 Cubic/Reno/BBR 选择；RFC 9221 DATAGRAM（不是 H3 DATAGRAM/WebTransport）、有界接收丢弃、qlog 与连接统计。`ReplayStore` 可原子认领早期 ClientHello，内置共享 `MemoryReplayStore` 容量满即拒绝早期数据、不驱逐活跃记录；内存保护不等于跨进程/重启持久防重放。
 - **协议组合**：`ws::ByteStream` 支持 MQTT 等二进制流协议；MQTT checkpoint/restore 带版本、client ID、调用者 scope 和过期处理，磁盘原子持久化与业务事务由应用负责。SOCKS5 新增 BIND 双响应、UDP ASSOCIATE 及严格 UDP 封装，分片明确不支持。`dns::doh::query_multiplexed` 可组合 H2/H3 客户端。

@@ -1,6 +1,7 @@
 #include "mira/tls/context.hpp"
 
 #include "context_impl.hpp"
+#include "default_trust.hpp"
 #include "mira/tls/error.hpp"
 #include "mira/tls/engine.hpp"
 
@@ -666,10 +667,10 @@ Result<Context> Context::client(ClientConfig config) {
     SSL_CTX_set_verify(handle->get(), SSL_VERIFY_PEER, nullptr);
     const std::string path(config.ca_file);
     ERR_clear_error();
-    const int loaded = path.empty()
-                           ? SSL_CTX_set_default_verify_paths(handle->get())
-                           : SSL_CTX_load_verify_locations(handle->get(), path.c_str(), nullptr);
-    if (loaded != 1) return fail(make_error_code(Errc::configuration_error));
+    const bool loaded = path.empty()
+                            ? Mira::detail::load_default_trust(handle->get())
+                            : SSL_CTX_load_verify_locations(handle->get(), path.c_str(), nullptr) == 1;
+    if (!loaded) return fail(make_error_code(Errc::configuration_error));
     if (has_cert) {
         auto identity = apply_identity(handle->get(), config.cert_file, config.key_file);
         if (!identity) return fail(identity.error());

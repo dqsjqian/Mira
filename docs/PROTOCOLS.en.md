@@ -236,7 +236,7 @@ establish patch status. For example,
 [CVE-2026-35189](https://openssl-library.org/news/vulnerabilities/#CVE-2026-35189)
 can be reached through peer TLS certificates; it is fixed in 3.5.9, 3.6.5 and
 later patches on those branches, or in vendor packages with the backported fix.
-CI builds and verifies the locked OpenSSL 4.1.0 from the dependency graph.
+CI builds and verifies the locked OpenSSL 4.1.1 from the dependency graph.
 
 <a id="guide-quick-start"></a>
 

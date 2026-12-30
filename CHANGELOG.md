@@ -4,6 +4,24 @@
 
 版本来源、兼容策略和接入方法见[发布指南](docs/RELEASES.md)。下列标题只记载历史，不另行定义当前构建版本。
 
+## [1.7.0] - 2026-12-30
+
+### 新增
+
+- 发布预编译产物包：macOS、iOS 真机、iOS 模拟器、Android、Linux、Windows（MSVC 与 MinGW UCRT64），每个包含 Mira 全部组件及其 OpenSSL、zlib、nghttp2、nghttp3、ngtcp2。使用方在依赖锁中写入 `"packages": "packages.json"` 即可使用；编译器、选项或版本不符时照常编译源码。见[使用产物包](docs/dependencies.md#packages)。
+- Windows 客户端未指定 `ca_file` 时读取系统根证书，跳过仅限代码签名等用途及被系统列为不信任的证书。此前默认没有任何信任锚，公网 HTTPS 一律校验失败。链构建与吊销检查仍由 OpenSSL 执行。
+
+### 修复
+
+- 随配方构建的 OpenSSL 以系统的 `/etc/ssl` 为默认信任目录，不再指向构建机上的私有路径；macOS 与 Linux 不设 `SSL_CERT_FILE` 也能校验公网证书。`SSL_CERT_FILE` 和 `SSL_CERT_DIR` 仍优先生效。
+- TLS 与 QUIC 静态库不再内嵌构建机的源码路径。
+- iOS 与 Android 交叉编译能直接找到锁定的 OpenSSL 等依赖，无需逐个指定路径。
+
+### 变更
+
+- 锁定 OpenSSL 4.1.1（含多项安全修复）与 ngtcp2 1.27.1。构建工具为 ForgeDeps 0.5.0、ForgeRecipes 0.2.0。
+- CI 只构建 Release；内存、线程检测和模糊测试改用 RelWithDebInfo。
+
 ## [1.6.0] - 2026-12-17
 
 - 为 HTTP/1.1 的 `HttpClient` 和 `HttpsClient` 增加 `get`、`request`、`stream`。一次请求使用同一个取消令牌和截止时间；只回收完整读完的可复用连接。默认不重试、不自动跟随重定向。

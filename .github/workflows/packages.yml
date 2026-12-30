@@ -1,0 +1,173 @@
+name: packages
+
+# Builds the artifact packages of a release and uses them from an independent project.
+# A version tag prepares a draft release with every file attached; publishing the draft
+# stays a deliberate step. Work branches run the same builds without a release.
+on:
+  push:
+    branches: ["work/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  GCC_VERSION: "16"
+  LLVM_VERSION: "23"
+  PYTHON_VERSION: "3.14"
+  NDK_VERSION: 30.0.16248370
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos,         os: xcode-27 }
+          - { target: ios,           os: xcode-27 }
+          - { target: iossimulator,  os: xcode-27 }
+          - { target: android,       os: ubuntu-26.04 }
+          - { target: linux,         os: ubuntu-26.04, container: gcc:16 }
+          - { target: windows-msvc,  os: windows-2025-vs2026 }
+          - { target: windows-mingw, os: windows-2025-vs2026 }
+    container:
+      image: ${{ matrix.container || '' }}
+    defaults:
+      run:
+        shell: ${{ matrix.target == 'windows-mingw' && 'msys2 {0}' || 'bash' }}
+    steps:
+      # The published revision is compared with Git, so both the native and the
+      # MSYS2 client must see the files exactly as they were committed.
+      - name: Check out unmodified line endings
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up GCC 16 and Python
+        if: matrix.container
+        run: .github/scripts/setup-gcc-container.sh perl make
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.VIRTUAL_ENV == ''
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Select the newest released Xcode
+        if: runner.os == 'macOS'
+        run: .github/scripts/select-xcode.sh
+      - name: Install the pinned NDK
+        if: matrix.target == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: matrix.target == 'windows-msvc'
+      - name: Install the UCRT64 toolchain
+        if: matrix.target == 'windows-mingw'
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            make
+            perl
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+      - name: Install the build tools
+        env:
+          PYTHON_ROOT: ${{ env.pythonLocation }}
+        run: |
+          python=python
+          if [ "${MSYSTEM:-}" = UCRT64 ]; then python="$(cygpath -u "$PYTHON_ROOT")/python.exe"; fi
+          "$python" -m pip install -r requirements-build.txt
+          [ "${MSYSTEM:-}" = UCRT64 ] || "$python" -m pip install ninja
+          "$python" -m forgedeps init "$RUNNER_TEMP/forgedeps"
+          echo "FORGEDEPS_HOME=$RUNNER_TEMP/forgedeps" >> "$GITHUB_ENV"
+          echo "PACKAGE_PYTHON=$python" >> "$GITHUB_ENV"
+          git config --global --add safe.directory '*'
+      - name: Build the package
+        run: |
+          "$PACKAGE_PYTHON" -m forgerecipes.publish build mira --target ${{ matrix.target }} --output dist
+      - name: Use it from an independent project
+        run: |
+          "$PACKAGE_PYTHON" -m forgerecipes.publish verify mira --target ${{ matrix.target }} \
+            --packages dist --project tests/package --work "$RUNNER_TEMP/consumer"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: dist/mira-*
+          if-no-files-found: error
+
+  # Clang with the same libstdc++ links the GCC package, so Linux needs only one.
+  # The unpacked directories are also used without ForgeDeps here.
+  clang-consumer:
+    needs: package
+    runs-on: ubuntu-26.04
+    container: gcc:16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up GCC 16's standard library and LLVM 23
+        run: |
+          .github/scripts/setup-gcc-container.sh gnupg
+          ln -s /usr/bin/env /usr/local/bin/sudo  # the script expects a hosted runner
+          .github/scripts/install-llvm.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-linux
+          path: dist
+      - name: Build and test with Clang
+        run: |
+          mkdir sdk && tar xzf dist/mira-*.tar.gz -C sdk --strip-components=1
+          prefixes=$(ls -d "$PWD"/sdk/*/ | tr '\n' ';')
+          cmake -S tests/package -B build/clang -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$prefixes" -DOPENSSL_USE_STATIC_LIBS=ON \
+            "-DCMAKE_CXX_FLAGS=--gcc-install-dir=$(dirname "$(/usr/local/bin/g++ -print-libgcc-file-name)")"
+          cmake --build build/clang
+          ctest --test-dir build/clang --output-on-failure --no-tests=error
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, clang-consumer]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: Assemble the release files
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qE "^ +VERSION $version$" CMakeLists.txt || { echo "::error::tag and project version differ"; exit 1; }
+          python -m pip install -r requirements-build.txt
+          python -m forgedeps pack-index --output dist/packages.json dist/mira-*.json
+          rm dist/mira-*.json
+          git archive --format=tar.gz --prefix="Mira-$version/" -o "dist/Mira-$version.tar.gz" HEAD
+          cd dist && sha256sum -- *.tar.gz packages.json > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Prepare the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --title "Mira ${GITHUB_REF_NAME#v}" \
+            --notes "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
