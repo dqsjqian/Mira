@@ -57,7 +57,7 @@ target_link_libraries(my_app PRIVATE Mira::transport Mira::http)
 ## 发布验证
 
 1. 更新版本和变更记录，编译使用已安装 SDK 的独立项目，再推送候选提交。逐项检查 CI 作业及警告。
-2. 代码、构建配置或验证工具有变化时，必须等该候选提交的 CI 通过再打标签、发布。后续若只改 Markdown，可复用先前的通过结果，但须核实完整差异仅含 Markdown 文件，并在发布说明同时记录实测提交和发布提交。
+2. 代码、构建配置或验证工具有变化时，必须等该候选提交的 CI 通过，并手动运行 [`packages`](../.github/workflows/packages.yml) 成功，再打标签、发布。后续若只改 Markdown，可复用先前的通过结果，但须核实完整差异仅含 Markdown 文件，并在发布说明同时记录实测提交和发布提交。
 3. 推送标签后，[`packages`](../.github/workflows/packages.yml) 工作流构建各平台产物包，在独立工程中验证，再连同源码包、`packages.json` 和 `SHA256SUMS` 放入草稿 Release，并生成来源证明。检查附件、补全说明后手动发布草稿，重新下载并校验；可用 `gh attestation verify <文件> --repo dqsjqian/Mira` 核对来源。发布说明须链接成功的 CI 运行并写明验证边界。历史结果不能证明后续代码或构建改动有效。
 
 再分发前请核对[第三方许可](../THIRD_PARTY_NOTICES.md)。源码包不捆绑外部依赖的实现。二进制包若包含这些实现，须保留相应许可证和声明，包括嵌入组件；Mira 的 MIT 许可不能替代它们。

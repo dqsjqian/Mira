@@ -1,11 +1,10 @@
 name: packages
 
 # Builds the artifact packages of a release and uses them from an independent project.
-# A version tag prepares a draft release with every file attached; publishing the draft
-# stays a deliberate step. Work branches run the same builds without a release.
+# Run it by hand on main before tagging. A version tag then prepares a draft release
+# with every file attached; publishing the draft stays a deliberate step.
 on:
   push:
-    branches: ["work/**"]
     tags: ["v*"]
   workflow_dispatch:
 

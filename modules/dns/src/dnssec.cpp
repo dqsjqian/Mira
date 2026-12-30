@@ -368,7 +368,9 @@ Result<Bytes> signed_data(std::span<const Record> rrset, const Rrsig& signature,
         total += record_bytes;
         sorted.push_back(std::move(*rdata));
     }
-    std::sort(sorted.begin(), sorted.end());
+    // RFC 4034, section 6.3. Spelled out because vector's operator<=> makes GCC 16
+    // report a false -Wstringop-overread on MinGW at -O3.
+    std::ranges::sort(sorted, [](const Bytes& a, const Bytes& b) { return std::ranges::lexicographical_compare(a, b); });
     sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
     for (const auto& rdata : sorted) {
         name_wire(out, owner); u16(out, signature.type_covered); u16(out, class_in); u32(out, signature.original_ttl);
